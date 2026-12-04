@@ -68,16 +68,16 @@ The study is exploratory: it establishes feasibility on one checkpoint and one t
 
 \section{Problem Formulation and Hypotheses}
 \label{sec:problem}
-A policy $\pi_\theta$ maps an observation, an instruction, and sampling noise to an action chunk; executing chunks in closed loop yields a trajectory $\tau$. An edit $\Delta\theta$ changes weights but not the architecture. With $m_f(\tau)$ a measure of failure mode $f$ and $S(\theta;\mathcal D)$ task success on placements $\mathcal D$, the agent seeks
+A policy $\pi_\theta$ maps an observation, an instruction, and sampling noise to an action chunk; executing chunks in closed loop yields a trajectory $\tau$. An edit $\Delta\theta$ changes weights but not the architecture. Failures are described by \emph{task variables}: physical quantities that determine whether the task succeeds, such as the block's offset from the gripper or which pair of its faces the gripper closes on. With $m_f(\tau)$ a measure of failure mode $f$ and $S(\theta;\mathcal D)$ task success on placements $\mathcal D$, the agent seeks
 \begin{align}
  &\min_{\Delta\theta\in\mathcal E}\;\mathbb E_{\mathcal D_T}\big[m_f(\tau)\big]\;\;\text{s.t.}\;\; S(\theta+\Delta\theta;\mathcal D_T)>S(\theta;\mathcal D_T), \nonumber\\
  &\phantom{\min_{\Delta\theta\in\mathcal E}\;}S(\theta+\Delta\theta;\mathcal D_G)\geq S(\theta;\mathcal D_G)-\delta, \label{eq:obj}
 \end{align}
-where $\mathcal D_T$ holds the target behavior, $\mathcal D_G$ behavior to preserve, and $\mathcal E$ excludes gradient-based training, new demonstrations, and hand-written controllers \kasra{just say $\mathcal{E}$ is the weight space}. Each term is measurable only through noisy rollouts, so the agent does not optimize \eqref{eq:obj} directly: it builds edits from hypotheses about the model and uses the constraints as acceptance tests.\kasra{Give a quick explanation on why we subtract by delta.}
+where $\mathcal D_T$ holds the target behavior, $\mathcal D_G$ behavior to preserve, and $\mathcal E$ is the weight space of the policy. The tolerance $\delta$ is fixed before evaluation. Success rates are estimated from a finite number of noisy rollouts, so requiring $S(\theta+\Delta\theta;\mathcal D_G)$ never to decrease would reject useful edits because of sampling noise alone; $\delta$ allows a small drop on preserved behavior while still ruling out real regressions. Each term is measurable only through rollouts, so the agent does not optimize \eqref{eq:obj} directly: it builds edits from hypotheses about the model and uses the constraints as acceptance tests.
 
-\textbf{H1: Repair, not acquisition (Q3).} Weight edits repair a failure when (a) the information needed to correct it is linearly recoverable in the network and (b) the corrective behavior lies within the policy's action repertoire\kasra{repertiore is a weird word to use here}. Unlike fine-tuning on new demonstrations, they cannot supply behavior that violates (b). H1 is falsified if edits succeed as often on failures that violate (a) or (b) as on those that satisfy both, or if fine-tuning also fails on the failures that violate (b).
+\textbf{H1: Repair, not acquisition (Q3).} Weight edits repair a failure when (a) the information needed to correct it is linearly recoverable in the network and (b) the corrective behavior is a motion the policy can already produce. Unlike fine-tuning on new demonstrations, they cannot supply behavior that violates (b). H1 is falsified if edits succeed as often on failures that violate (a) or (b) as on those that satisfy both, or if fine-tuning also fails on the failures that violate (b).
 
-\textbf{H2: Causal localization (Q2).} Locating an edit by intervention predicts repair better than probe accuracy or weight magnitude; H2 is falsified if probe-selected or size-matched random slices succeed as often. \kasra{Simplify this explaination, have to make sure technical terms are better defined}
+\textbf{H2: Causal localization (Q2).} Edits placed by \emph{intervention}, which measures how much the action changes when a feature is altered, repair failures more often than edits placed by \emph{probe accuracy}, which measures how well a linear classifier decodes the task variable from a feature (Sec.~\ref{sec:facepair}). H2 is falsified if probe-selected, magnitude-selected, or randomly chosen weights of equal number succeed as often.
 
 \textbf{H3: Composition (Q4).} Edits interfere through their effects on shared intermediate features and robot geometry, not through overlap in the weights they change.
 
@@ -126,6 +126,7 @@ SmolVLA encodes camera images with a SigLIP vision encoder, passes the image tok
 Scanning the weight statistics of every input projection, the lead found that the action input projection treats 6 of its 32 input channels differently from the rest, the channels the brief had also pointed to. \anukriti{OK to state this hint openly?} It read the training code and confirmed that only six channels are supervised: the other 26 start as noise, evolve under an unsupervised velocity, and are read back at every flow step. Its patch zeroes the weights that read them, \texttt{W["action\_in\_proj"][:,6:32]=0}, and changes nothing else. On stored observations with fixed noise, the patch smoothed every chunk; in closed loop, the wrist oscillation disappeared (Fig.~\ref{fig:jitter}) and held-out success roughly doubled (Table~\ref{tab:results}).
 
 \subsection{The block is a box}
+\label{sec:facepair}
 \begin{figure}[t]
 \centering
 \includegraphics[width=\columnwidth]{images/facepair_roll.jpg}
@@ -185,7 +186,7 @@ All experiments reuse the existing harness. Final evaluation will use frozen sel
 
 \textbf{H1: Repair, not acquisition.} On the same checkpoint, we will run the agent with a fixed budget on a task matrix (smoothness, orientation, position, appearance, calibration, workspace shift, a new grasp type), measuring in advance (a) probe decodability of the correcting variable and (b) whether the corrective action lies in the demonstrated range. For the two current failures, oracle action overrides and a LoRA control fine-tuned on a few demonstrations covering the missing range will separate missing information, missing action coverage, and limits of the edits tried. Comparisons with action-space correction and LoRA will report demonstrations, episodes, compute, and researcher time.
 
-\textbf{H2: Causal localization.} For each repaired failure, we will compare edits placed by intervention, by probe accuracy alone, and on size-matched random slices. We will also code the experiment logs for which attribution steps preceded successful patches.
+\textbf{H2: Causal localization.} For each repaired failure, we will compare edits placed by intervention, by probe accuracy alone, by weight magnitude, and on the same number of randomly chosen weights. We will also code the experiment logs for which attribution steps preceded successful patches.
 
 \textbf{H3: Composition.} We will evaluate each major patch alone, remove one at a time from the chain, and reverse the order of compatible patches across three seeds, relating their interaction to measured cross-effects on intermediate features. If time permits, we will repeat representative cases on a second checkpoint and in randomized physical trials.
 
