@@ -123,7 +123,7 @@ This interaction is defined for a fixed evaluation distribution and noise protoc
 
 \section{Preliminary Study}
 \subsection{Experimental setup}
-We study a 450M-parameter SmolVLA checkpoint fine-tuned for 6,000 steps on 20 scripted demonstrations of a yellow-block pick-up task in MuJoCo. The vision-language backbone is frozen during the original fine-tuning; the action expert and associated projections are trained. The policy generates 50-action chunks using ten Euler steps of flow matching \citep{lipman2023flow}; the chunks are executed open loop at 30 Hz. The arm has six commanded channels: five joints and the gripper. The editing phase uses no further gradient-based policy training, but uses simulation observations, physical geometry, probes, and rollout feedback.
+We study a 450M-parameter SmolVLA checkpoint fine-tuned for 2,000 steps on 20 scripted demonstrations of a yellow-block pick-up task in MuJoCo. The vision-language backbone is frozen during the original fine-tuning; the action expert and associated projections are trained. The policy generates 50-action chunks using ten Euler steps of flow matching \citep{lipman2023flow}; the chunks are executed open loop at 30 Hz. The arm has six commanded channels: five joints and the gripper. The editing phase uses no further gradient-based policy training, but uses simulation observations, physical geometry, probes, and rollout feedback.
 
 Success requires lifting the block by at least 5 cm, contact with both gripper sides, no table contact, and maintaining the grasp for at least one second within an 18-second episode. We measure action jitter as the mean absolute second difference of the executed, clipped commands across the six channels:
 \begin{equation}
