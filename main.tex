@@ -82,33 +82,11 @@ where $\mathcal D_T$ holds the target behavior, $\mathcal D_G$ behavior to prese
 \label{sec:agent}
 \begin{figure}[t]
 \centering
-\begin{tikzpicture}[font=\scriptsize, >=Latex, node distance=3mm,
- box/.style={draw,rounded corners=2pt,align=center,minimum height=7mm,fill=blue!5},
- sub/.style={box,text width=16mm,fill=green!6},
- mem/.style={box,text width=17mm,fill=orange!10},
- arr/.style={->,thick}]
-\node[box,text width=20mm,fill=gray!10] (hum) {Authors: goals, metrics,\\held-out rule, budget};
-\node[box,text width=20mm,right=6mm of hum] (lead) {\textbf{Lead agent}\\plans rounds,\\promotes patches};
-\node[mem,right=6mm of lead] (mem) {\textbf{Persistent memory}\\experiment log\\+ model map};
-\node[sub,below=6mm of hum] (s1) {Sub-agent 1\\hypothesize, probe,\\write patch, test};
-\node[sub,right=3mm of s1] (s2) {Sub-agent 2\\hypothesize, probe,\\write patch, test};
-\node[sub,right=3mm of s2] (s3) {Sub-agent $k$\\hypothesize, probe,\\write patch, test};
-\node[box,text width=40mm,below=5mm of s2,fill=red!6] (chk) {\textbf{Independent checker agents}\\confirm / partial / refute each claim};
-\node[box,text width=69mm,below=5mm of chk,fill=gray!5] (main) {\textbf{Mainline:} original $\rightarrow$ patch$_1$ $\rightarrow$ patch$_2$ $\rightarrow\cdots\rightarrow$ best};
-\draw[arr] (hum)--(lead);
-\draw[arr] (lead.south)--++(0,-2mm)-|(s1.north);
-\draw[arr] (lead.south)--(s2.north);
-\draw[arr] (lead.south)--++(0,-2mm)-|(s3.north);
-\draw[arr] (s1.south)--(chk);\draw[arr] (s2.south)--(chk);\draw[arr] (s3.south)--(chk);
-\draw[arr] (chk)--node[right,font=\tiny]{held-out check, promote}(main);
-\draw[arr,dashed] (main.east)-|node[pos=0.75,right,font=\tiny,align=left]{next\\round}(mem.south east);
-\draw[arr,dashed,<->] (mem)--(lead);
-\draw[arr,dashed,<->] (mem.south)--(s3.north east);
-\end{tikzpicture}
-\caption{Organization of the agent. A lead agent launches rounds of parallel sub-agents that develop worktree-style patches from the current mainline. Checker agents re-examine every claimed improvement before the lead runs a held-out check and promotes a patch. All agents share a persistent memory.}
+\includegraphics[width=0.95\columnwidth]{images/motivating.pdf}
+\caption{The agent's loop. It forms hypotheses about how the weights produce behavior, edits the weights, and tests the edit in closed-loop rollouts; an edit is promoted only if the objective improves. Successful and failed experiments are kept in a persistent memory that informs the next hypotheses. In practice, a lead agent runs this loop in rounds of parallel sub-agents whose claims are re-examined by checker agents (Sec.~\ref{sec:agent}-A).}
 \label{fig:method}
 \end{figure}
-\anukriti{Kasra: Fig.~\ref{fig:method} is still the placeholder TikZ diagram; please replace it with the final version at the same size or smaller.}
+\anukriti{Fig.~\ref{fig:method} is the old overview figure. Kasra: if you want the lead/sub-agent/checker structure shown, add it to this figure at the same size.}
 
 The agent studies how the current weights produce behavior, edits them, runs an experiment, analyzes the result, and repeats. We use ``the agent'' for the whole system and name a role only when it matters. Every agent that diagnosed or edited the model was an instance of Claude Opus~5.5 running in Claude Code. \anukriti{Are we OK naming the specific model and harness? It aids reproducibility and does not identify us.} \kasra{Did we use claude or astra?}
 
