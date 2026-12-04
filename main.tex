@@ -14,6 +14,7 @@
 \newcommand{\anukriti}[1]{{\color{blue}{Anukriti: #1}}}
 
 \newcommand{\R}{\mathbb R}
+\newcommand{\cd}[1]{{\fontfamily{lmtt}\selectfont #1}}
 \begin{document}
 \title{ReVLA: Can We Repair Vision-Language-Action Models without Retraining?}
 \author{Author Names Omitted for Anonymous Review. Paper-ID [add your ID here]}
@@ -31,19 +32,21 @@ This paper asks whether, and to what extent, weight-space programming works for 
 \begin{figure}[t]
 \centering
 \includegraphics[width=\columnwidth,trim=0 298 0 0,clip]{images/teaser_p34.jpg}\\[0.5mm]
-\begin{tikzpicture}[font=\fontsize{5.5}{6.2}\selectfont,>=Latex,
- e/.style={draw,rounded corners=1.5pt,fill=blue!6,align=center,text width=14.6mm,inner sep=0.8pt,minimum height=6mm},
- arr/.style={->,semithick}]
-\node[e] (a) {zero padded\\action inputs\\{\color{gray}1 edit}};
-\node[e,right=1.9mm of a] (b) {route face cue\\to wrist roll\\{\color{gray}2 edits}};
-\node[e,right=1.9mm of b] (c) {offset the\\roll's swing\\{\color{gray}2 edits}};
-\node[e,right=1.9mm of c] (d) {wrist-camera\\hand servo\\{\color{gray}1 edit}};
-\node[e,right=1.9mm of d] (f) {centered close\\+ sharper cue\\{\color{gray}4 edits}};
-\foreach \x/\y in {a/b,b/c,c/d,d/f} \draw[arr] (\x)--(\y);
-\node[above=0.8mm of c,inner sep=0pt,font=\fontsize{6.5}{7}\selectfont] {\textbf{10 agent-written weight edits} (no gradients, no new demonstrations)};
-\end{tikzpicture}\\[0.5mm]
+{\definecolor{diffbg}{RGB}{232,245,234}\definecolor{diffplus}{RGB}{30,130,60}%
+\resizebox{\columnwidth}{!}{\begin{tikzpicture}[font=\fontsize{6}{7}\selectfont,>={Latex[length=1.2mm]},node distance=3.4mm,
+ s/.style={inner sep=0.6pt}, ar/.style={->,gray!80,shorten >=0.7mm,shorten <=0.7mm}]
+\node[s] (t) {\textbf{LLM agent:}};
+\node[s,right=1.2mm of t] (a) {studies failures};
+\node[s,right=of a] (b) {finds the cause inside the VLA};
+\node[s,right=of b] (c) {edits its weights};
+\draw[ar] (a)--(b); \draw[ar] (b)--(c);
+\node[anchor=north west,fill=diffbg,inner sep=1.2pt,text width=86mm] (code) at ([yshift=-1.2mm]t.south west)
+ {{\color{diffplus}\cd{+ W[action\_in\_proj][:,6:32] = 0}}\hfill{\color{gray}e.g., stop reading 26 noise inputs}};
+\node[anchor=north,text=gray,s] at ([yshift=-0.8mm]code.south) {10 such edits $\cdot$ 0.5\% of weights $\cdot$ no retraining or new data};
+\end{tikzpicture}}}\\[0.5mm]
 \includegraphics[width=\columnwidth,trim=0 0 0 346,clip]{images/teaser_p34.jpg}
-\caption{One held-out placement before (top) and after (bottom) the agent's edits (middle). The original closes 2.25\,cm off-center and pushes the block away; the edited policy closes 0.97\,cm off-center and lifts it.}
+\caption{ReVLA in one example. Top: a trained VLA policy closes 2.25\,cm off-center and pushes the block away. Middle: an LLM agent diagnoses such failures and repairs the policy by editing its weights directly. Bottom: on the same placement, the edited policy closes 0.97\,cm off-center and lifts the block.}
+
 \label{fig:teaser}
 \end{figure}
 
