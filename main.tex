@@ -4,12 +4,14 @@
 \usepackage{multicol}
 \usepackage{amsmath,amssymb,booktabs,graphicx}
 \usepackage{tikz}
-\usetikzlibrary{arrows.meta,positioning}
+\usetikzlibrary{arrows.meta,positioning,fit,backgrounds}
+\usepackage{xcolor}
 \usepackage[bookmarks=true,hidelinks]{hyperref}
-\hypersetup{pdfauthor={Anonymous},pdftitle={Diagnosing and Repairing Vision-Language-Action Models through Direct Weight Editing}}
+\hypersetup{pdfauthor={Anonymous},pdftitle={ReVLA: Can We Repair Vision-Language-Action Models without Retraining?}}
 \newcommand{\method}{mechanistic repair}
 
 \newcommand{\kasra}[1]{{\color{red}{Kasra: #1}}}
+\newcommand{\anukriti}[1]{{\color{blue}{Anukriti: #1}}}
 
 \newcommand{\R}{\mathbb R}
 \begin{document}
@@ -17,190 +19,185 @@
 \author{Author Names Omitted for Anonymous Review. Paper-ID [add your ID here]}
 \maketitle
 \begin{abstract}
-Vision-Language-Action (VLA) models can fail at deployment even when they have learned the intended task. It is not always clear whether these failures arise from missing task knowledge or from how existing knowledge is used to generate actions. We ask whether this distinction can guide direct edits to a trained VLA without gradient-based retraining. We propose a methodology that connects physical failure modes to internal model computations, tests candidate mechanisms through interventions, and constructs persistent parameter edits that are evaluated in closed loop. In a preliminary study of SmolVLA on a simulated SO-101 grasping task, we identify action-padding noise, inadequate orientation information routing, and coupled wrist-position errors. Sequential edits improve grasp success from 15/60 to 49/60 evaluation episodes across two reserved-placement conditions, while reducing action jitter by approximately fourfold. These results do not extend to all behaviors: attempts to acquire out-of-range reaching and cup-handle grasping fail to satisfy the evaluation criteria. We hypothesize that direct weight editing is most effective when the required information and behavior already exist in the model but are incorrectly routed or used. We propose controlled experiments to test this hypothesis, measure the locality and composition of edits, and establish the limits of repair relative to fine-tuning.
+\anukriti{The title (``Can \emph{We} Repair\ldots'') no longer matches the framing, which is about what the agent does and the limits of weight-space programming. One option: ``Can an LLM Agent Program the Weights of a Robot Policy?'' Pratap, what do you prefer?} Autoresearch agents built on large language models (LLMs) improve software by proposing, testing, and merging changes to code, and recent work suggests that LLMs can also read and write neural network weights directly. We ask whether this \emph{weight-space programming} extends to Vision-Language-Action (VLA) models, where the effect of a weight change is visible only through trajectories executed in closed loop, so an agent must infer what happens inside the model and attribute behavioral effects to specific weight changes. We study an LLM agent that edits a trained SmolVLA policy without gradients or new data, keeping edits as worktree-style patches on a mainline checkpoint, running parallel sub-agents whose claims are checked by independent agents, and recording what it learns in a persistent memory. On a simulated grasping task, the agent diagnosed and repaired three failures, raising held-out success from 15/60 to 49/60 episodes and reducing action jitter about fourfold; in a small exploratory hardware trial, its calibration edits produced grasps where the unedited policy missed. It failed to make the policy reach outside its trained workspace or grasp a cup by its handle. We hypothesize that weight-space programming of a VLA succeeds when the required information is already present in the network and the corrective behavior lies within the policy's action repertoire, and we propose experiments that can support or falsify this hypothesis.
 \end{abstract}
 \IEEEpeerreviewmaketitle
 
 \section{Introduction}
+\anukriti{Before submission: (1) remove all Anukriti/Kasra comments, since some name authors; (2) confirm this IEEEtran setup matches the current RSS LaTeX template exactly (the CfP warns that formatting changes can lead to desk rejection); (3) the limit is 5 content pages + 1 reference page, and this version fits with about half a column to spare.}
 
-Vision-language-action (VLA) models build on pretrained vision and language models to give robots a single policy for many language-conditioned manipulation tasks \citep{shukor2025smolvla,kim2024openvla,black2024pi0}. Despite this breadth, they remain brittle: a policy that performs well in one setting can fail on a new task or after a change to its environment, such as a moved camera, a different background, or new object geometries. Fine-tuning on the target task can address many of these weaknesses, but are still susceptible to out-of-distribution and jitter. In our experiments, a SmolVLA policy fine-tuned for block grasping still produced jittery actions, closed its gripper off-center, and often grasped the block at the wrong orientation, succeeding on only a quarter of held-out placements. Because such failures are narrow and specific, they invite targeted corrections, but finding those corrections by hand requires many rounds of diagnosis and experimentation.
+Recent ``autoresearch'' systems show that LLM agents can automate iterative experimentation \cite{villaescusanavarro2026denario,lu2024aiscientist,yamada2025aiscientistv2}. The artifact is usually code: the agent forms a hypothesis, implements it in an isolated copy of the code, runs an experiment, and keeps the change only if it improves a target metric. Separate copies, such as \texttt{git} worktrees, let it test several hypotheses in parallel, and successful changes are merged into a mainline version that seeds the next round. Recent work suggests that the artifact need not be code: LLMs can also read and write the weights of a neural network~\cite{takehi2026weightspace}. We call this \emph{weight-space programming}.
 
-Recent ``autoresearch'' systems show that large language model (LLM) agents can automate this kind of iterative experimentation \cite{villaescusanavarro2026denario,lu2024aiscientist,yamada2025aiscientistv2}. In these systems the artifact is usually code. The agent forms a hypothesis, implements it in an isolated copy of the code, runs an experiment, and keeps the change only if it improves a target metric. Separate copies, managed (for example) via \texttt{git} worktrees, let the agent test several hypotheses in parallel. Successful changes are merged into a mainline version, which becomes the starting point for the next round.
+This paper asks whether, and to what extent, weight-space programming works for VLA models \citep{shukor2025smolvla,kim2024openvla,black2024pi0}. VLAs are a demanding test case. A change to code can be read and reasoned about directly; a change to a weight cannot. Its effect is visible only through the action chunks the policy generates and the trajectory the robot then executes, where new observations can amplify, cancel, or redirect the change. An agent must therefore use observations to infer what is happening inside the model and attribute changes in behavior to changes in weights.
 
 \begin{figure}[t]
 \centering
-\includegraphics[width=\columnwidth]{images/motivating.pdf}
-\caption{Overview of the ReVLA Pipeline.}
+\includegraphics[width=0.92\columnwidth]{images/motivating.pdf}
+\caption{Overview of ReVLA. An LLM agent forms hypotheses about the model's weights, edits them, and tests the edits in closed-loop rollouts. Successful and failed experiments are recorded in a persistent memory that informs the next hypotheses; an edit is promoted only if the objective improves.}
 \label{fig:overview}
 \end{figure}
 
-Recent experimental work show promise on having these ``autoresearch'' systems change a neural network's weights directly~\cite{takehi2026weightspace}. We extend this premise to VLAs. In ReVLA, an LLM agent repairs a trained VLA by editing its parameters directly, without gradient-based training. The agent proposes a hypothesis about why the policy fails and tests it by probing and intervening on the model's internal weights. It then constructs a weight edit in its own worktree and evaluates the edited policy in closed-loop simulation. An edit that reduces the target failure without degrading behaviors that should be preserved becomes a \emph{patch}, which is merged into the mainline model checkpoint for later edits to build on. Unlike editing code, the agent cannot read the effect of a weight change from the change itself. It must predict how the change will alter the policy's actions and then check that prediction in rollouts. Because a repair campaign involves more experiments than fit in the agent's context, the agent keeps a persistent log of its hypotheses, both successful and failed, and of what it learned about the model from each. It consults this log when it proposes new patches. Each merged patch is stored in the original parameters, so the repaired policy keeps the same architecture and inference cost, and every patch can be inspected and reverted.
+To study this, we built ReVLA, an environment in which an LLM agent edits a trained VLA without gradients or new data (Fig.~\ref{fig:overview}). Patches are kept worktree-style: each builds on a parent, sub-agents develop several branches in parallel, independent checker agents re-examine every claimed improvement, and a patch that passes is promoted to the mainline. The agents keep a persistent memory of every hypothesis and of what they have learned about the model's structure. Patches are stored in the original parameters, so the edited policy keeps its architecture and inference cost, and every patch can be inspected and reverted.
 
-We evaluate this approach on a SmolVLA policy on a block-grasping task. Sequential patches correct failures in action smoothness, grasp orientation, and grasp position, and raise success on reserved placements \kasra{Reserved has to be defined} from 15/60 to 49/60 episodes without gradient-based retraining. The same process did not teach the policy new behaviors, such as reaching outside its trained workspace or grasping a cup by its handle. This suggests a distinction between \emph{repairing} a behavior that the policy can almost perform and \emph{acquiring} one that it cannot reliably express. We hypothesize that direct weight editing is most effective for repair.
-
-Our contributions are:
+We report what the agent did with a SmolVLA policy fine-tuned for block grasping, organized around four questions:
 \begin{itemize}
-\item A Recursive Self-Improvement loop for model weights, in which an LLM agent proposes hypotheses, tests them in parallel worktrees, and merges successful weight patches into a mainline checkpoint, guided by a persistent log of past hypotheses.
-\item Preliminary evidence on a flow-matching VLA that this loop can repair three classes of grasping failure without gradient-based retraining, together with unsuccessful edits that show where it stops working.
-\item Testable hypotheses and planned experiments on when edits are local, when they compose, and when repair succeeds where acquisition fails. The current study is exploratory: it establishes feasibility on one checkpoint and does not yet establish generality across VLA architectures.
+\item \textbf{Q1: Does weight-space programming work for VLAs?} The agent repaired three grasping failures (held-out success 15/60 $\rightarrow$ 49/60) and, in exploratory hardware trials, a calibration gap.
+\item \textbf{Q2: How does the agent attribute cause and effect?} It combined reading the model's structure, linear probes, controlled interventions, policy-free physics replays, and cheap partial rollouts before full evaluations.
+\item \textbf{Q3: Where does it fail, and why?} It did not teach the policy to reach outside its workspace or grasp a cup by its handle, and its failed patches fall into a few recurring classes.
+\item \textbf{Q4: Do edits stay local and compose?} Sequential patches interacted through robot geometry and shared computations; general composition is untested.
 \end{itemize}
+The study is exploratory: it establishes feasibility on one checkpoint and one task family, and motivates the hypotheses and experiments in Sections~\ref{sec:problem} and~\ref{sec:plan}.
 
 \section{Related Work}
-\textbf{Robot policy adaptation.} VLAs such as OpenVLA, $\pi_0$, and SmolVLA use large pretrained representations to produce robot actions \citep{kim2024openvla,black2024pi0,shukor2025smolvla}. Fine-tuning, including parameter-efficient approaches such as LoRA \citep{hu2022lora}, provides a practical way to adapt these models. Our question is complementary: can knowledge of a specific failure mechanism constrain the parameter change before optimization is considered? We do not assume that editing is more efficient than fine-tuning; this requires an explicit comparison of the data, computation, and human effort used to obtain a repair.
+\textbf{Autoresearch and weight-space programming.} LLM agents automate much of the research cycle, from ideas and code to experiments and papers \citep{lu2024aiscientist,yamada2025aiscientistv2,villaescusanavarro2026denario}, but the object they improve is code or text. \citet{takehi2026weightspace} report that LLMs can natively read and write network weights. We study this capability where the model is a robot policy and the only reliable evidence about an edit is closed-loop behavior.
 
-\textbf{Interpretability and model editing.} Work on language models uses causal interventions to identify computations associated with factual recall and directly alter their parameters \citep{meng2022rome}. In robotics, \citet{haon2025steering} identify interpretable VLA features and steer behavior by modifying activations during inference. These studies motivate examining internal representations as an interface to behavior. We focus on persistent weight changes for correcting physical task failures, where the effect of an intervention depends on subsequent observations and robot dynamics. A feature that predicts a task variable is not necessarily used by the policy, and a change that produces the desired action on a stored observation may fail once the robot interacts with the environment.
+\textbf{Policy adaptation and model editing.} VLAs are usually adapted by fine-tuning, including parameter-efficient methods such as LoRA \citep{hu2022lora}. Work on language models uses causal interventions to locate and directly edit computations \citep{meng2022rome}, and \citet{haon2025steering} steer VLAs by modifying interpretable activations at inference time. In our setting the agent, not a researcher, performs the analysis, and its edits are persistent weight changes whose effect depends on subsequent observations and robot dynamics. We do not assume editing is cheaper than fine-tuning; that requires an explicit comparison of data, computation, and effort.
 
 \section{Problem Formulation and Hypotheses}
-Let $\pi_\theta$ be a trained policy with parameters $\theta$. At a replanning step $t$, it maps observations $o_t$ (images and proprioception), language instruction $l$, and sampling noise $\epsilon_t$ to an action chunk $A_t$ of horizon $H$:
-\begin{equation}
- A_t=\pi_\theta(o_t,l,\epsilon_t),\quad
- A_t\in\R^{H\times d}.
-\end{equation}
-The environment evolves under executed actions according to a transition distribution $P$. A repair is a parameter change $\Delta\theta$ supported on a selected set of tensors or tensor slices, producing $\pi_{\theta+\Delta\theta}$ with the same inference architecture. We evaluate it on a target distribution $\mathcal D_T$ and a guard distribution $\mathcal D_G$ consisting of behaviors that should be preserved. Let $S(\theta;\mathcal D)$ denote expected task success and $m_f(\tau)$ a trajectory-level measure of failure mode $f$, where lower values are better.
-
-A useful repair should reduce the target failure and increase task success without substantially harming the guard distribution:
+\label{sec:problem}
+Let $\pi_\theta$ be a trained policy that maps observations $o_t$, instruction $l$, and sampling noise $\epsilon_t$ to an action chunk $A_t=\pi_\theta(o_t,l,\epsilon_t)\in\R^{H\times d}$. Executing actions under transition distribution $P$ yields a trajectory $\tau$. An edit is a parameter change $\Delta\theta$ that keeps the inference architecture. Let $S(\theta;\mathcal D)$ be expected task success on a distribution $\mathcal D$, and $m_f(\tau)$ a trajectory-level measure of failure mode $f$ (lower is better). The agent's task is the constrained problem
 \begin{align}
- \mathbb E_T[m_f(\tau')]&<\mathbb E_T[m_f(\tau)],\\
- S(\theta+\Delta\theta;\mathcal D_T)&>S(\theta;\mathcal D_T),\\
- S(\theta+\Delta\theta;\mathcal D_G)&\geq S(\theta;\mathcal D_G)-\delta.
+ \min_{\Delta\theta\in\mathcal E}\;& \mathbb E_{\mathcal D_T,\,\tau\sim(\pi_{\theta+\Delta\theta},P)}\big[m_f(\tau)\big] \label{eq:obj}\\
+ \text{s.t.}\;\; & S(\theta+\Delta\theta;\mathcal D_T)>S(\theta;\mathcal D_T), \label{eq:target}\\
+ & S(\theta+\Delta\theta;\mathcal D_G)\geq S(\theta;\mathcal D_G)-\delta, \label{eq:guard}
 \end{align}
-Here $\tau'$ is a rollout of the edited policy and $\delta$ is a tolerance fixed before evaluation. These are evaluation criteria, not an objective optimized during editing. Parameter support alone does not imply behavioral locality: a small edit may affect many instructions or states. \kasra{Set this up into an optimization problem with objectives and constraints}
+where $\mathcal D_T$ is the target distribution, $\mathcal D_G$ a guard distribution of behaviors to preserve, $\delta$ a tolerance fixed in advance, and $\mathcal E$ the admissible edits: no gradients of the task loss or of $S$, no new demonstrations, and no replacement of the network by a hand-written controller. Because \eqref{eq:obj}--\eqref{eq:guard} can be evaluated only through expensive, noisy, non-differentiable rollouts, the agent does not optimize \eqref{eq:obj} directly. It constructs candidate edits from hypotheses about the model's computations and uses \eqref{eq:target}--\eqref{eq:guard} as acceptance criteria.
 
-We propose three testable hypotheses.
+Our central hypothesis concerns Q3; two supporting hypotheses concern Q2 and Q4.
 
-\textbf{H1: Mechanistic localization.} For failures caused by incorrect use of existing task information, interventions on a specific computation will predictably change the corresponding physical failure metric. Linear decodability alone is insufficient. We will test whether intervention-based localization predicts repair outcomes better than probe accuracy or parameter magnitude alone.
+\textbf{H1: Repair versus acquisition (Q3).} Weight-space programming of a VLA succeeds when (a) the information needed to correct a failure is linearly recoverable somewhere in the network and (b) the corrective behavior lies within the policy's existing action repertoire; it fails when either condition is violated. H1 is falsified if agent-written edits succeed at comparable rates on failures that violate (a) or (b), or fail on failures that satisfy both.
 
-\textbf{H2: Repair versus acquisition.} Direct edits are more effective when task-relevant information is recoverable and the required corrective action is within the policy's existing behavioral capabilities. We will test this across failures with different levels of representation quality and action coverage. A task-level improvement is not assumed even when a local correction is exact.
+\textbf{H2: Causal localization (Q2).} The agent's intervention-based localization predicts which edits will repair a failure better than probe accuracy or parameter magnitude alone. H2 is falsified if edits placed on probe-selected or size-matched random slices succeed as often.
 
-\textbf{H3: Conditional composition.} Independently motivated edits can be combined when their effects on the computations used by other edits are sufficiently small. We expect that state-dependent interventions and explicit checks of interference will preserve behavior better than simply summing parameter changes. This hypothesis requires testing edit order, individual contributions, and unrelated behaviors.
+\textbf{H3: Conditional composition (Q4).} Independently motivated edits compose when their effect on the computations other edits rely on is small. With behavioral interference on a metric $M$ defined as $I_{ij}=M(E_jE_i\theta)-M(E_i\theta)-M(E_j\theta)+M(\theta)$, H3 predicts that $|I_{ij}|$ grows with measured cross-effects on intermediate features, not with overlap in tensor support.
 
-\section{Methodology}
+\section{The ReVLA Agent}
+\label{sec:agent}
 \begin{figure}[t]
 \centering
-\begin{tikzpicture}[font=\footnotesize, node distance=3mm, >=Latex,
- repairbox/.style={draw,rounded corners=2pt,align=center,minimum height=8mm,text width=30mm,fill=blue!5},
+\begin{tikzpicture}[font=\scriptsize, >=Latex, node distance=3mm,
+ box/.style={draw,rounded corners=2pt,align=center,minimum height=7mm,fill=blue!5},
+ sub/.style={box,text width=16mm,fill=green!6},
+ mem/.style={box,text width=17mm,fill=orange!10},
  arr/.style={->,thick}]
-\node[repairbox] (a) {1. Physical failure\\trajectory analysis};
-\node[repairbox,right=5mm of a] (b) {2. Localization\\probe + intervene};
-\node[repairbox,below=7mm of b] (c) {3. Construct edit\\algebra / fitted map};
-\node[repairbox,left=5mm of c] (d) {4. Validate\\target + guards};
-\draw[arr] (a)--(b);\draw[arr] (b)--(c);\draw[arr] (c)--(d);
-\draw[arr,dashed] (d)--node[left,font=\scriptsize]{iterate}(a);
+\node[box,text width=20mm,fill=gray!10] (hum) {Authors: goals, metrics,\\held-out rule, budget};
+\node[box,text width=20mm,right=6mm of hum] (lead) {\textbf{Lead agent}\\plans rounds,\\promotes patches};
+\node[mem,right=6mm of lead] (mem) {\textbf{Persistent memory}\\experiment log\\+ model map};
+\node[sub,below=6mm of hum] (s1) {Sub-agent 1\\hypothesize, probe,\\write patch, test};
+\node[sub,right=3mm of s1] (s2) {Sub-agent 2\\hypothesize, probe,\\write patch, test};
+\node[sub,right=3mm of s2] (s3) {Sub-agent $k$\\hypothesize, probe,\\write patch, test};
+\node[box,text width=40mm,below=5mm of s2,fill=red!6] (chk) {\textbf{Independent checker agents}\\confirm / partial / refute each claim};
+\node[box,text width=69mm,below=5mm of chk,fill=gray!5] (main) {\textbf{Mainline:} original $\rightarrow$ patch$_1$ $\rightarrow$ patch$_2$ $\rightarrow\cdots\rightarrow$ best};
+\draw[arr] (hum)--(lead);
+\draw[arr] (lead.south)--++(0,-2mm)-|(s1.north);
+\draw[arr] (lead.south)--(s2.north);
+\draw[arr] (lead.south)--++(0,-2mm)-|(s3.north);
+\draw[arr] (s1.south)--(chk);\draw[arr] (s2.south)--(chk);\draw[arr] (s3.south)--(chk);
+\draw[arr] (chk)--node[right,font=\tiny]{held-out check, promote}(main);
+\draw[arr,dashed] (main.east)-|node[pos=0.75,right,font=\tiny,align=left]{next\\round}(mem.south east);
+\draw[arr,dashed,<->] (mem)--(lead);
+\draw[arr,dashed,<->] (mem.south)--(s3.north east);
 \end{tikzpicture}
-\caption{Proposed repair loop. Each edit is motivated by a physical failure and an internal computation. Offline evidence is used to screen hypotheses; closed-loop target and guard rollouts determine whether an edit is useful.}
+\caption{Organization of the agent. The authors set goals, metrics, and constraints. A lead agent launches rounds of parallel sub-agents that develop worktree-style patches from the current mainline. Checker agents re-examine every claimed improvement before the lead runs a held-out check and promotes a patch. All agents read from and append to a persistent memory.}
 \label{fig:method}
 \end{figure}
-Our methodology (Fig.~\ref{fig:method}) starts from the observed robot failure, rather than searching for a parameter update that maximizes success directly. It uses progressively more expensive tests to distinguish a plausible explanation from an effective intervention.
+\anukriti{Kasra: Fig.~\ref{fig:method} is a placeholder TikZ diagram. Only about half a column is free, so a new figure (e.g., multiple agents running in parallel) should replace this one or Fig.~\ref{fig:patch}, or come with further cuts.}
 
-\subsection{From physical failures to internal computations}
-We first measure a task-specific variable $z$ that describes the failure, such as object orientation, gripper-object displacement, or action jitter. We use simulator state and robot geometry for diagnosis and evaluation; these quantities need not be available to the deployed policy. Where possible, we replay trajectories with a controlled modification to estimate whether correcting $z$ could recover the task. A failed counterfactual indicates that the proposed correction is insufficient, even before considering how to implement it in the network.
 
-We then inspect intermediate representations $h_k$ and fit simple probes to task variables. For example, a linear decoder $\hat z_k=B_k h_k+b_k$ can indicate whether orientation information is accessible at layer $k$. Probe quality is measured on observations not used for fitting. To assess whether the policy uses that information, we perturb a candidate direction or swap features under a controlled change in the input while holding the noise and other inputs fixed. We measure the change in the action chunk and compare its sign and magnitude to a physically motivated correction. This helps separate information availability from effective information routing.
+In the simplest terms, the agent obtains insight into how the current parameters produce behavior, modifies the weights, runs an experiment, analyzes the result, and repeats. Every agent that diagnosed or edited the model was an instance of Claude Opus~5.5 running in Claude Code. \anukriti{Are we OK naming the specific model and harness? It aids reproducibility and does not identify us.} Fig.~\ref{fig:method} shows how this loop is organized at scale.
 
-\subsection{Constructing persistent parameter edits}
-We consider three edit families, ordered by the assumptions needed to construct them. The equations below describe the families, not a claim that every edit in the exploratory study follows a single formula.
+\textbf{Roles and loops.} The \emph{authors} specify the task, success criteria, metrics, held-out placements, and simulation budget; they do not design edits. A \emph{lead agent} works in rounds: it studies the remaining failures of the current best policy and launches \emph{sub-agents} in parallel with written briefs. Three loops run concurrently. In the inner loop, each sub-agent forms a hypothesis, probes the model, writes a patch, and tests it cheaply. In the middle loop, each claimed improvement goes to a fresh \emph{checker} agent that receives the code and evidence but not the builder's conclusion, and returns confirmed, partial, or refuted. In the outer loop, the lead evaluates surviving candidates, checks the best once on held-out placements, promotes it, and launches the next round.
 
-\textbf{Structural edits.} If a computation has an identifiable undesirable input or connection, we change the corresponding weights directly. Such edits can have an exact local effect on the target computation without any fitted parameters. Section~\ref{sec:pad} describes an example involving unsupervised action padding.
+\textbf{Worktree-style patches.} Each patch is a short program that names its parent and changes the parent's tensors; its docstring must state the hypothesis, evidence, expected effect, and why nothing else should change (Fig.~\ref{fig:patch}). Patches form a tree that branches but never merges automatically; an idea needed on another branch is re-implemented there. Original weights are read-only, every variant is rebuilt from them, and the mainline points to the best promoted variant. Each patch declares the units or slices it modifies, and a chain is refused if a patch changes a slice owned by a patch outside it. A chain can be rebuilt with one link removed to test that link.
 
-\textbf{Linear routing edits.} When task information is available upstream but has weak influence downstream, we can change an existing projection $y=Wh$ by a rank-one update
-\begin{equation}
- W'=W+\alpha u v^\top,\qquad y'-y=\alpha u(v^\top h).
- \label{eq:rankone}
-\end{equation}
-Here $v$ reads a candidate feature and $u$ writes into a direction that influences the intended action. The gain $\alpha$ is chosen using offline response tests and screening rollouts. We can also fit a linear map to paired features using least squares. These operations do not require backpropagation through the policy but can still depend on data.
+\begin{figure}[t]
+\scriptsize
+\begin{verbatim}
+"""S01 pad-zero: disconnect the 26 never-supervised
+padded action-input channels.
+Hypothesis: The model pads 6 joint actions to 32 channels.
+ Training only ever scored the 6 real ones, so channels
+ 6-31 are random noise at run time, and action_in_proj
+ reads that noise back in at every step -> jitter.
+Expected:  jitter drops >= 2x; success not lower.
+Exactness: one tensor, 720 x 26 = 18,720 values set to 0.
+ Nothing else touched."""
+PARENT = None   # builds directly on the original model
+OWNER  = "lead"
+def apply(W, ctx):
+    ops.zero_cols(W, "model.action_in_proj.weight",
+                  slice(6, None))
+\end{verbatim}
+\vspace{-3mm}
+\caption{The first promoted patch, as written by the lead agent (import line omitted, line breaks adjusted).}
+\label{fig:patch}
+\end{figure}
 
-\textbf{State-dependent edits.} A constant correction may be unsuitable when the appropriate change depends on the phase of a task. Existing feed-forward units can implement state-dependent corrections using their native gated nonlinearities. Conceptually, such an edit contributes a term $u\,g(h)\,r(h)$, where $g$ selects the relevant state and $r$ estimates the corrective signal. The contribution is implemented through changes to existing weights, not a new inference-time controller. In our study, this family is used for orientation and position corrections. We verify the magnitude of unintended activation outside the target states instead of assuming that a gate is exactly inactive.
+\textbf{Persistent memory.} Campaigns involve far more experiments than fit in one agent's context, and context was lost between agents in earlier, unstructured attempts. Agents therefore append every experiment, positive or negative, to an \emph{experiment log} with its evidence, and record what they learn about the network in a \emph{model map}: which interfaces are unsupervised, where task variables are decodable, and which units are in use. Agents read both before proposing patches.
 
-\subsection{Closed-loop validation and composition}
-We evaluate candidate edits first on stored observations with matched sampling noise, then on short or full closed-loop rollouts. Each accepted edit becomes the parent for subsequent edits. We record the modified tensor slices, the motivating failure, and the results of each intervention, including negative results. Candidate selection uses target and guard episodes, while reserved placements are used for promotion checks. The proposed final protocol will freeze edit selection before evaluating a separate lockbox set.
+\textbf{Rules and strategies.} Patches may not use gradients or new demonstrations, or replace the network with explicit conditional logic, which agents tended to write in earlier attempts. Agents start from a library of 30 editing strategies, distilled from an earlier unstructured run and ordered from exact algebra through closed-form fits to gated circuits in existing units; they may add strategies but mostly worked within the library. In practice, patches were \emph{structural} (exact changes to an identifiable connection), \emph{routing} (e.g., a rank-one update $W'=W+\alpha uv^\top$ that carries an upstream feature $v^\top h$ toward an action direction $u$), or \emph{state-dependent} (existing gated feed-forward units rewritten to apply a correction only in selected task phases).
 
-For two edits $E_i,E_j$, we define behavioral interference on a metric $M$ by
-\begin{equation}
- I_{ij}=M(E_j(E_i(\theta)))-M(E_i(\theta))
-       -M(E_j(\theta))+M(\theta).
-\end{equation}
-This interaction is defined for a fixed evaluation distribution and noise protocol. It is not expected to vanish because closed-loop behavior is nonlinear. Testing both orders and measuring the original feature response after each edit will help identify why composition succeeds or fails. Disjoint tensor support is useful for bookkeeping, but is not sufficient to guarantee independent behavior.
+\textbf{Test ladder.} Closed-loop episodes are the only reliable evidence but cost minutes each, so agents climb a ladder of increasingly expensive tests: (i) analysis of stored trajectories; (ii) policy-free physics replays that re-simulate stored episodes with a modified action or object state to bound what a fix could gain; (iii) linear probes $\hat z_k=B_kh_k+b_k$ scored on held-out scenes to locate where a task variable $z$ is available; (iv) interventions on single action chunks with noise held fixed, to test whether the policy uses a feature; (v) short closed-loop rollouts paired against the parent; and (vi) full suites. Selection uses selection placements only; held-out placements are opened only by the lead, once per promotion candidate. Because aggregate held-out results influenced which branch later rounds built on, they are not a strictly untouched test set.
 
-\section{Preliminary Study}
-\subsection{Experimental setup}
-We study a 450M-parameter SmolVLA checkpoint fine-tuned for 2,000 steps on 20 scripted demonstrations of a yellow-block pick-up task in MuJoCo. The vision-language backbone is frozen during the original fine-tuning; the action expert and associated projections are trained. The policy generates 50-action chunks using ten Euler steps of flow matching \citep{lipman2023flow}; the chunks are executed open loop at 30 Hz. The arm has six commanded channels: five joints and the gripper. The editing phase uses no further gradient-based policy training, but uses simulation observations, physical geometry, probes, and rollout feedback.
+\section{What the Agent Did: A Preliminary Study}
+\label{sec:prelim}
+\textbf{Setup.} The agent was given a 450M-parameter SmolVLA checkpoint fine-tuned for 2,000 steps on 20 scripted demonstrations of picking up a yellow block in MuJoCo, with the vision-language backbone frozen. \anukriti{This was changed from 6,000 to 2,000 steps in Overleaf, but the project logs (PROCESS\_LOG \S1.1) say the edited checkpoint is step 6000. Which is correct?}
+The policy generates 50-action chunks with ten flow-matching steps \citep{lipman2023flow}, executed open loop at 30\,Hz on six channels. The authors asked it to reduce jitter, perform well without rendered shadows, and align the gripper beside the block before closing, without reducing success, which requires lifting the block 5\,cm and holding it for 1\,s. Metrics were fixed before the first edit. \anukriti{Denis: did we give the agent this jitter formula, or did the agent define it after we asked it to reduce jitter and fix metrics before editing? The logs do not say. Pratap asked us to state which.} Jitter is $J=\frac{1}{d(T-2)}\sum_t\|a_{t+1}-2a_t+a_{t-1}\|_1$ over executed commands. \emph{Selection} placements are the 20 training placements (shadows on and off) and 40 fresh ones; \emph{held-out} placements are 30 others, each run with and without shadows. The authors required held-out placements never be used to select edits and asked for as few episodes as possible, so all results use one seed. Over four days, the lead ran eleven rounds with about forty sub-agents and checkers, who wrote 66 candidate patches; five checkpoints were promoted, and the final policy carries ten patches.
 
-Success requires lifting the block by at least 5 cm, contact with both gripper sides, no table contact, and maintaining the grasp for at least one second within an 18-second episode. We measure action jitter as the mean absolute second difference of the executed, clipped commands across the six channels:
-\begin{equation}
- J=\frac{1}{d(T-2)}\sum_{t=2}^{T-1}\|a_{t+1}-2a_t+a_{t-1}\|_1.
-\end{equation}
-The units are the original LeRobot actuator-command units (not physical acceleration). Alignment is assessed at close onset from the gripper-frame block displacement, with $|x|,|y|<1$ cm and the gripper tip less than 1 cm above the block center.
-
-The initial selection suites contain the same 20 training placements with shadows enabled and disabled, respectively. A further 40 random placements without shadows are used during selection. The reserved suite contains 30 different placements evaluated with and without shadows. All official runs use one evaluation seed. The no-shadow condition is deterministic in the recorded harness; shadow-on rendering has small numerical variability. The reserved suite was repeatedly checked for promotion and therefore is not an untouched final test set.
-
-\subsection{Failure 1: Noise in unsupervised action dimensions}
+\textbf{Reading the structure: action padding.}
 \label{sec:pad}
-SmolVLA uses a padded action space of 32 dimensions, of which only six are supervised for this robot. Let $x=[x_r;x_p]$ denote the action sample during flow integration, with real and padded coordinates. The action input projection can be written as
-\begin{equation}
- W_{\rm in}x=W_r x_r+W_p x_p,
-\end{equation}
-where $W_p$ has 26 input columns. Although the loss does not supervise the padded outputs, their noisy values are fed back into the action expert at every integration step. Consequently, they can influence the six supervised dimensions. We set $W_p=0$, leaving all other weights unchanged. This makes the projection invariant to the padded sample at fixed $x_r$ and removes this route of noise into the action expert.
+A structural scan, which the authors' brief had also pointed to as the likeliest source of jitter \anukriti{The logs show our opening brief said the padded channels were ``the likeliest jitter fix''. Are we OK stating this hint openly?}, flagged that the action input projection treats 6 of its 32 inputs differently. The lead read the training code and confirmed that only six channels are supervised: the other 26 start as noise, evolve under an unsupervised velocity, and are read back at every flow step through $W_{\rm in}x=W_rx_r+W_px_p$. Its patch sets $W_p=0$ (Fig.~\ref{fig:patch}). Jitter fell about fivefold, dropped grasps disappeared, and held-out success roughly doubled (Table~\ref{tab:results}): a structural property predicted a specific intervention and behavioral change.
 
-On six stored observations with two fixed noises each, this edit reduces the within-chunk second-difference statistic from 0.880 to 0.290. In closed loop, average jitter on the 20 shadow-on selection episodes falls from 0.847 to 0.169. Grasp success increases from 9/20 to 16/20, and from 10/20 to 14/20 with shadows disabled. Reserved-placement success improves from 15/60 to 29/60 across the two conditions. This is the clearest preliminary example of H1: a structural property of the model predicts a specific intervention and a measurable behavioral change.
+\textbf{Discovering the real failure: the block is a box.}
+Most remaining failures looked like wrist-roll errors, which the first round of agents measured modulo $90^\circ$. While replaying stored grasps, agents noticed that every successful grasp closed across the same pair of faces, checked the simulator, and found that the ``cube'' is a 3.49\,$\times$\,2.86\,cm box. Replays showed that grasps across the long side never held, and that an apparent slip became a hold when the block was rotated $90^\circ$ before the close. The lead rewrote all later briefs around the face pair. Probes then decoded the face pair almost perfectly from intermediate SigLIP layers, but it was largely lost in the per-token connector, and swapping it moved the first-chunk wrist roll by about 8 command units where about 59 were needed. The agents concluded that this was a routing problem, not a perception limit. A rank-one connector rewrite improved roll offline but perturbed every image token and broke a successful grasp; the surviving patch routes a side signal from box-attending cross-attention heads into a gated roll correction in four existing units of the action expert's last layer.
 
-\subsection{Failure 2: Orientation information is not used reliably}
-The target is not a geometrically symmetric cube: its horizontal dimensions are 3.49 by 2.86 cm. The gripper can reliably close across the shorter dimension, but replay experiments with the alternative face pair yielded zero successful grasps in 40 controlled trials, even with favorable positioning and several gripper variants. Folding orientation errors modulo $90^\circ$ therefore obscures an important failure mode. After the padding edit, nine of the ten failures across the two 20-episode selection suites were attributed to roll or face-pair errors in the exploratory analysis.
+\textbf{Learning from a failed improvement: geometric coupling.}
+A later variant chose the right face pair more often offline yet grasped less often. Inspecting its losses, the lead found the sideways hand offset at closing was linear in wrist roll, and traced it to the grasp point lying 1.2\,cm off the roll axis: a roll change from $\phi$ to $\phi+\Delta\phi$ moves the grasp point by $R_z(\phi+\Delta\phi)r-R_z(\phi)r$. A sub-agent implemented geometric compensation; the checker confirmed the geometry but found that on unseen placements the correction overshot by 1.2--1.6$\times$, because the policy carries part of each offset into the next chunk. The lead scaled the patch's output by a fixed 0.625 without retuning, and this variant was promoted.
 
-Controlled probes found that face-pair information was highly decodable from intermediate vision features (approximately 0.994--0.995 paired accuracy at SigLIP layers 6--7 in the recorded probe), but was weaker downstream. Swapping the side feature changed the first-chunk wrist-roll output by about 8.3 command units, whereas the desired change was approximately 59 units. The observations suggest a routing problem rather than a complete absence of visual information. They do not establish that every relevant feature has been localized.
-
-We therefore explored edits that route a side-dependent signal from upstream features into the action expert and implement a gated wrist-roll correction using existing feed-forward units. An early rank-one connector edit reduced offline roll error but also perturbed other joints and broke a successful grasp. This motivated more selective routing and state-dependent corrections. The orientation edits were subsequently combined with geometric compensation, so their standalone contribution to final success remains to be isolated.
-
-\subsection{Failure 3: Correct orientation can cause incorrect position}
-The grasp point is displaced by 1.2 cm from the wrist-roll axis. A rotation that corrects orientation consequently translates the grasp point. If the displacement in the hand frame is $r$ and the roll changes from $\phi$ to $\phi+\Delta\phi$, the translation is
-\begin{equation}
- \Delta p=R_z(\phi+\Delta\phi)r-R_z(\phi)r.
-\end{equation}
-A compensating motion should account for this displacement, rather than correcting roll independently. In a physics replay using 40 stored episodes of an orientation-edited policy, geometric compensation improved success from 34/40 to 37/40 and reduced episodes with lateral error of at least 1 cm from nine to two. These are replay results, not independent policy evaluations. We subsequently implemented phase-dependent compensation in the weights and added a wrist-image position correction. The latter required selecting positional features that were less sensitive to shadow rendering. This example motivates H3: an edit that improves one task variable can introduce a new failure through robot geometry or shared internal computations.
+\textbf{Measuring the ceiling before building.}
+For the remaining position errors, agents first replayed stored episodes with the true error fed back, establishing the possible gain and the readout precision required (about 0.4\,cm). This stopped one design before it was built, since even an idealized write into the vision encoder could not reach that precision. The promoted design reads the block offset from wrist-camera tokens whose positional features the agents found robust to shadows. A last round derived a ``centering close'' from gripper geometry to prevent slips.
 
 \begin{table}[t]
 \centering\footnotesize
-\caption{Grasp success (successes/episodes) during sequential repair. The two reserved-placement conditions share placements. All results use one seed. Fresh placements were used for selection; a dash indicates no evaluation.}
+\caption{Success of promoted checkpoints (one seed) and mean jitter. On/Off: shadows; --: not evaluated.}
 \label{tab:results}
-\setlength{\tabcolsep}{3.2pt}
-\begin{tabular}{lrrrrr}
+\setlength{\tabcolsep}{2.6pt}
+\begin{tabular}{lrrrrrr}
 \toprule
- &\multicolumn{3}{c}{Selection}&\multicolumn{2}{c}{Reserved}\\
+ &\multicolumn{3}{c}{Selection}&\multicolumn{2}{c}{Held-out}&\\
 \cmidrule(lr){2-4}\cmidrule(lr){5-6}
-Checkpoint & On & Off & Fresh & On & Off\\
+Checkpoint & On & Off & Fresh & On & Off & Jitter\\
 \midrule
-Original &9/20&10/20&--&8/30&7/30\\
-Padding &16/20&14/20&--&15/30&14/30\\
-Roll + geometry &19/20&16/20&29/40&19/30&20/30\\
-Position &20/20&19/20&31/40&24/30&25/30\\
-Closing &19/20&19/20&36/40&24/30&25/30\\
-Final &20/20&19/20&36/40&25/30&24/30\\
+Original &9/20&10/20&--&8/30&7/30&0.85\\
+Padding &16/20&14/20&--&15/30&14/30&0.18\\
+Roll + geometry &19/20&16/20&29/40&19/30&20/30&0.20\\
+Position &20/20&19/20&31/40&24/30&25/30&0.22\\
+Closing &19/20&19/20&36/40&24/30&25/30&0.23\\
+Final &20/20&19/20&36/40&25/30&24/30&0.21\\
 \bottomrule
 \end{tabular}
 \end{table}
 
-\subsection{Combined results and limitations}
-Table~\ref{tab:results} shows the five promoted checkpoints. The final checkpoint contains ten sequential weight edits. Across the two reserved-placement conditions, the final model succeeds in 49/60 episodes, compared to 15/60 for the original. The paired comparisons yield 18 wins and one loss with shadows, and 17 wins and no losses without shadows. Average jitter decreases from 0.848 to 0.216 and from 0.860 to 0.222 in the respective conditions. Alignment also improves, from 15/30 to 26/30 and from 11/30 to 23/30. The original policy has similar success with and without shadows; the results indicate improvement in both conditions, rather than removal of an established shadow-specific performance penalty.
+\textbf{Outcome in simulation.} Held-out success rose from 15/60 to 49/60, and the final policy lost at most one paired episode to the original in any suite (Table~\ref{tab:results}). Almost all of the jitter reduction came from the first, purely structural patch. Gains concentrate in three stages; the last three checkpoints all reach 49/60, so the final refinements improved alignment and reduced block pushing rather than held-out success. No leave-one-out ablation has been run.
 
-The largest gains occur in the padding, roll/geometry, and position stages. The final three promoted checkpoints all achieve 49/60 reserved successes, so we do not claim that the final closing and orientation refinements further improve reserved-placement success. No leave-one-edit-out ablation has yet been completed. The current results support feasibility of sequential repair but do not establish causal attribution for all links or preservation of unrelated tasks.
+\textbf{Transfer to a physical arm.} The best simulated policy missed the block twice on a physical SO-101 arm, closing about 2\,cm above it and 3.5--4\,cm to the side. From the two recorded runs, agents built real-matched simulations, attributed the gap to joint calibration and camera appearance, and wrote three patches: exact joint-coordinate and gripper calibrations and a fitted connector map for real camera appearance. The planned grasp-point error on recorded real frames fell from about 3.3 to 0.8--0.9\,cm (in-sample). In trials run by the authors, the edited policy lifted an upright block in the trained zone in four of the five runs in which it closed, while the unedited policy missed both of its closes; all trials outside the zone or with other objects failed. \anukriti{Denis: please confirm the real-arm counts (4 lifts in 5 closes for the calibrated policy; 0 of 2 closes for the original) against the recordings.} This small, frame-judged sample suggests that calibration mismatch is a repairable failure: the behavior was intact, but its inputs and outputs were in the wrong coordinates.
 
-\subsection{Negative results: when repair is insufficient}
-Not all mathematically exact edits improve behavior. A constant radial translation, designed to shift the first action chunk outward by 0.58 cm, increased radial error at closing from 0.77 to 0.92 cm in magnitude over ten deterministic paired placements. The policy partially counteracted the offset as new observations arrived. Another candidate improved the 80 selection episodes from 64 to 68 successes, but reduced reserved-placement successes from 39 to 34. These examples show why offline response and selection performance cannot replace closed-loop validation on new placements.
-
-We also attempted to extend grasping beyond the original workspace and to grasp a cup by its handle. The lateral workspace track achieved no successes in the 16-episode selection and 20-episode check suites. A cup candidate achieved four clean picks in 12 selection episodes, but only one in 12 reserved episodes, and did not meet its promotion criteria. Thus, the existing evidence supports repair of a learned grasping behavior more strongly than acquisition of a new one. Whether the limitation arises from missing representations, insufficient action coverage, or the particular edit design is unresolved. These failures motivate a controlled test of H2 rather than a claim that direct editing cannot acquire new skills.
+\textbf{Where the agent failed.} Failed attempts fell into five classes. (1)~\emph{Behavior outside the action repertoire:} for blocks up to 12.7\,cm outside the trained workspace, the block position was decodable (cross-validated $R^2\approx0.98$), but the policy's base rotation saturated at the demonstrated range. A test-only harness override produced one lateral lift, but the agents could not express it in the weights, and the best candidate scored 0 of 36 episodes. A cup-handle candidate made 4 of 12 clean grasps on selection but only 1 of 12 held-out. (2)~\emph{Corrections cancelled by the closed loop:} an exact 0.58\,cm outward shift of the first chunk increased radial error, and a constant push improved selection but lost on held-out placements; the agents measured that the policy absorbs constant velocity offsets within a chunk yet carries state displacements across chunks. (3)~\emph{Correct mechanism, wrong bottleneck:} better roll exposed position errors, as above. (4)~\emph{Over-predicting offline tests:} replays that keep the parent's later actions predicted rescues that did not occur. (5)~\emph{Selection that does not transfer:} one branch rose from 64 to 68 of 80 selection episodes but fell from 39 to 34 of 60 held-out. Surviving patches were exact or derived from geometry, mechanics, or a measured error signal; failed ones applied constant offsets or required behavior the policy never produced, as H1 predicts.
 
 \section{Planned Validation}
-We propose the following experiments to distinguish mechanistic repair from task-specific parameter engineering. The final evaluation will use frozen candidate selection rules and a lockbox of placements, objects, and seeds not inspected during edit development.
+\label{sec:plan}
+All experiments reuse the existing harness, in which an episode costs several CPU-minutes and many episodes run in parallel on one workstation. Final evaluation will use frozen selection rules and a lockbox of placements, objects, and seeds that neither agents nor authors inspect during development. We list experiments in priority order.
 
-\textbf{H1: Does localization predict repair?} For each failure, compare probe-only localization, intervention-based localization, and random parameter slices matched in size. Measure held-out feature prediction, direction and magnitude of the action response, task-specific failure metrics, and closed-loop success. The padding edit provides a positive control; orientation and position corrections test the method when the mechanism is less directly observable. A high-quality probe with no causal influence is an important negative control.
+\textbf{H1: Repair versus acquisition.} We will build a task matrix on the same checkpoint spanning smoothness, orientation, position, appearance, calibration, workspace shift, and a new grasp type. For each task, we will measure in advance (a) probe decodability of the correcting variable and (b) whether the corrective action lies within the demonstrated action range, and then run the agent with a fixed budget. For the two current failures, the candidate explanations are missing information, insufficient action coverage, and limitations of the edits tried. Decodability probes, oracle action overrides, and a LoRA fine-tuning control on a few demonstrations covering the missing range will discriminate among them: failed probes would indicate missing information; successful probes and overrides with failed edits but successful fine-tuning would indicate the action repertoire; success of a differently designed edit would indicate the edit design. We will compare agent edits with the unedited policy, action-space correction, and LoRA fine-tuning, reporting episodes, demonstrations, agent compute, and researcher time.
 
-\textbf{H2: What can be repaired?} Construct a task matrix spanning action smoothness, orientation, positional error, appearance changes, workspace shifts, and a new grasp type. For each, quantify feature decodability and the success of a task-variable oracle or physically feasible counterfactual. Evaluate direct edits, an unedited policy, action-space correction, and LoRA or conventional fine-tuning where data are available. Record the number of observations, demonstrations, environment episodes, candidate edits, compute time, and researcher time. Report performance as a function of these resources rather than treating absence of gradients as absence of cost. Repeat representative cases on independently trained checkpoints and, if feasible, a second flow-matching VLA.
+\textbf{H2: Causal localization.} For each repaired failure, we will compare edits placed by intervention-based localization, by probe accuracy alone, and on size-matched random slices, measuring the action response and closed-loop success. The padding patch is a positive control; a probe with no causal influence is a negative control. We will also code the agents' experiment logs to determine which attribution steps preceded successful and failed patches.
 
-\textbf{H3: Are edits local and composable?} Evaluate each major edit alone, leave one out of the combined chain, and reverse the order of compatible edits. Compare target success and original-task preservation across independent seeds and test instructions. Use matched-noise observations to quantify cross-effects on intermediate feature responses. We will report failed combinations and regressions alongside aggregate success, with confidence intervals and paired comparisons where justified. A successful composition should improve target metrics without exceeding a pre-specified guard tolerance; the exact tolerance will be fixed before the lockbox is opened.
+\textbf{H3: Composition.} We will evaluate each major patch alone, remove one at a time from the chain, and reverse the order of compatible patches across three seeds, relating $I_{ij}$ to matched-noise cross-effects on intermediate features.
 
-\textbf{Physical validation.} Preliminary real-robot observations suggest that camera and joint calibration can dominate the transfer gap. A fitted connector map plus joint and gripper calibration produced visually judged lifts in four of six in-zone runs (four of five closes), but this is an exploratory, small, non-randomized sample. It is not evidence of a reliable hardware success rate. We plan repeated, randomized physical SO-101 trials with fixed camera setup, object geometry, calibration, safety limits, and an explicit lift-and-hold criterion. This will distinguish calibration repair from changes in learned behavior.
+If time permits, we will repeat representative cases on an independently trained checkpoint and run randomized physical trials with a fixed setup and an explicit lift-and-hold criterion.
 
 \section{Conclusion}
-We study whether a trained VLA can be repaired by identifying the physical and internal mechanisms of its failures and directly editing the corresponding weights. Preliminary results show substantial improvements in an existing grasping skill without further gradient training, while attempts at new behavior remain unsuccessful. The central question is not whether arbitrary weights can be changed to improve a benchmark, but whether identifiable properties of a failure predict when a targeted edit will work, generalize, and compose. Our planned experiments test that question against alternative adaptation methods and independent evaluation conditions.
+We asked whether an LLM agent can program the weights of a VLA when every effect must be inferred from closed-loop trajectories. The agent repaired three grasping failures and a calibration gap by reading the model's structure, locating information with probes and interventions, bounding gains before building, and having independent agents check its claims; it failed when the needed behavior lay outside the policy's repertoire. The planned experiments will test whether this boundary between repair and acquisition holds.
 
 \clearpage
 \bibliographystyle{plainnat}
