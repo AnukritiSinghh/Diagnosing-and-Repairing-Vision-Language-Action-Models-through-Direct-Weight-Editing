@@ -133,7 +133,7 @@ $\frac{1}{6(T-2)}\sum_{t,j}\left|a_{t+1,j} - 2a_{t,j} + a_{t-1,j}\right|$, over 
 \end{figure}
 Scanning the weight statistics of every input projection, the lead found that the action input projection treats 6 of its 32 input channels differently from the rest. It read the training code and confirmed that only six channels are supervised: the other 26 start as noise, evolve under an unsupervised velocity, and are read back at every flow step. Its first patch, therefore, zeroed the weights that read them (\texttt{W["action\_in\_proj"][:,6:32]=0}). On stored observations with fixed noise, the patch smoothed every chunk; in closed loop, the wrist oscillation disappeared (Fig.~\ref{fig:jitter}) and held-out success roughly doubled (Table~\ref{tab:results}).
 
-\subsection{Piecing out the Geometry}
+\subsection{Orientation: present but unused}
 \label{sec:facepair}
 \begin{figure}[t]
 \centering
@@ -141,9 +141,10 @@ Scanning the weight statistics of every input projection, the lead found that th
 \caption{Face-pair choice before (blue) and after (green) the agent's last face-pair patch. (a)~One placement from above: the jaw axis moves from 79$^\circ$ to 9$^\circ$ off the correct axis, and the edited policy lifts the block. (b1)~The 18 of 160 first chunks in which the parent chose the wrong face pair; (b2)~chunks the patch broke; (b3)~controls.}
 \label{fig:facepair}
 \end{figure}
-Replaying stored grasps, agents noticed that every success closed across the same pair of faces. Inspecting the simulator revealed that the ``cube'' is a 3.49\,$\times$\,2.86\,cm box and that grasps on its long side consistently fail. Probes by subsequent agents decoded the face pair almost perfectly from intermediate SigLIP layers (linear probes decoded it from intermediate SigLIP layers with 99\% cross-validated accuracy). However, rotating the box by $\pm90^\circ$ in the rendered input changed the policy's first-chunk wrist roll by only about one-seventh as much. Thus, the lead deduced that the signal was present, just in need of boosting. A rank-one rewrite strengthened the feature at the vision-language connector, fixing two of the failures. This change, however, also caused the hand to shift sideways, causing one previously successful grasp to fail. The later, retained, patch routed a signal about the box's side from cross-attention heads focused on the box to four units in the action expert's final layer, producing a gated wrist-roll correction. A later patch further reduced the number of first action chunks targeting the wrong face pair from 18 to 6 across 160 fresh placements. (Fig.~\ref{fig:facepair}).
+Replaying stored grasps, agents noticed that every success closed across the same pair of faces; the simulator showed that the ``cube'' is a 3.49\,$\times$\,2.86\,cm box whose long side never holds. Linear probes decoded the face pair from intermediate SigLIP layers with 99\% cross-validated accuracy, yet rotating the box by $\pm90^\circ$ moved the first-chunk wrist roll by only a seventh of what was needed: the information was present but barely used. A rank-one rewrite at the vision-language connector fixed two failures but shifted the hand sideways and broke a successful grasp. The retained patch routes a box-side signal from cross-attention heads into a gated wrist-roll correction in four action-expert units; a follow-up patch cut wrong-face first chunks from 18 to 6 of 160 fresh placements (Fig.~\ref{fig:facepair}).
 
-\subsection{A checker catches an overshoot}
+
+\subsection{Position: a checker catches an overshoot}
 \label{sec:checker}
 \begin{figure*}[t]
 \centering
@@ -151,9 +152,10 @@ Replaying stored grasps, agents noticed that every success closed across the sam
 \caption{How an independent check changed an edit. (1)~The lead notices that the grasp point lies 1.2\,cm off the wrist-roll axis. (2)~A builder rewrites 4 of 2048 last-layer units to compensate. (3)~A checker on an unseen placement finds a previously held block left on the table: the correction overshoots. (4)~The lead rescales the patch exactly. (5)~The resulting checkpoint against the previous promoted one (padding only) on 30 shadow-on held-out placements.}
 \label{fig:checker}
 \end{figure*}
-A patched variant that chose the right face pair more often seemed to actually succeed less often. The lead found that the sideways hand offset at closing was linear in wrist roll, because the grasp point lies 1.2\,cm off the roll axis. It confirmed that correcting the rotation error would cause a position error to be created. A builder agent repurposed four neurons in the action expert's last layer so that, each time the policy plans a new 50-step chunk, they add a small offset to the pan, shoulder, elbow, and wrist-flex commands that moves the hand sideways by the amount the roll swung the grasp point ($1.2\sin\theta$\,cm). The checker confirmed the geometry but, on unseen placements, found that the correction overshot by about $1.5\times$. Further inspection by the agent revealed the policy keeps 58--86\% of any displacement when it plans its next chunk, so the patch's per-chunk offsets accumulate over the approach. The lead scaled the patch's output by a fixed factor (Fig.~\ref{fig:checker}). 
+Choosing the right face pair more often did not raise success, because the grasp point lies 1.2\,cm off the roll axis: correcting the roll moves the hand sideways by $1.2\sin\theta$\,cm. A builder repurposed four last-layer units to offset the pan, shoulder, elbow, and wrist-flex commands by this amount at each new chunk. The checker confirmed the geometry but found on unseen placements that the correction overshot by about $1.5\times$: the policy keeps 58--86\% of any displacement when it replans, so per-chunk offsets accumulate. The lead rescaled the patch by a fixed factor (Fig.~\ref{fig:checker}).
 
-\subsection{Position, closing, and the outcome}
+
+\subsection{Remaining errors and outcome}
 \begin{table}[t]
 \centering\footnotesize
 \caption{Success of promoted checkpoints (one seed) and mean jitter. On/Off: shadows; --: not evaluated.}
@@ -174,7 +176,8 @@ Final &20/20&19/20&36/40&25/30&24/30&0.21\\
 \bottomrule
 \end{tabular}
 \end{table}
-For the remaining position errors, agents first replayed episodes with the true error fed back, bounding the gain and the readout precision needed. This stopped one design before it was built: even an idealized write into the vision encoder could not reach that precision. The promoted design reads the block offset from wrist-camera features that the LLM found to be robust to shadows. A last round derived a ``centering close'' from the gripper geometry to stop the jaw from pushing the block. Held-out success rose from 15/60 to 49/60 (Table~\ref{tab:results}); almost all of the jitter reduction came from the first, structural patch. The last three checkpoints all reach 49/60; their refinements reduced block pushing rather than failures.
+For the remaining off-center closes, replays with the true block offset fed back bounded the possible gain and the precision a readout would need. This ruled out a write into the vision encoder before it was built; the promoted patch instead reads the offset from the vision encoder's features of the wrist-camera image, choosing features whose readout changes little when shadows are turned off. A final ``centering close'' derived from the gripper geometry stops the jaw from pushing the block. Held-out success rose from 15/60 to 49/60, and almost all of the jitter reduction came from the padding patch (Table~\ref{tab:results}); the last three checkpoints all reach 49/60.
+
 
 \subsection{Real-to-Sim Transfer}
 \begin{figure}[t]
