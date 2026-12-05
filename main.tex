@@ -92,16 +92,6 @@ The study is exploratory: it establishes feasibility on one checkpoint and one t
 
 \textbf{Interpretability and editing.} Probes show where information is decodable \citep{alain2016probes}, but decodable information is not necessarily used \citep{hewitt2019control}; interventions test whether it is \citep{geiger2021causal}. Such interventions can locate and edit facts in language models \citep{meng2022rome}, and \citet{haon2025steering} steer VLAs by modifying activations at inference time. \citet{ahmed2026mind} decompose policy activations with a sparse autoencoder and label the resulting features by the robot's kinematic state to diagnose failures. Here the agent performs the analysis, and its edits are persistent weight changes whose effect depends on subsequent observations.
 
-\section{Problem Formulation}
-\label{sec:problem}
-A policy $\pi_\theta$ maps an observation, an instruction, and sampling noise to an action chunk; executing chunks in closed loop yields a trajectory $\tau$. An edit $\Delta\theta$ changes weights but not the architecture. Behavior is described by \emph{task variables}: physical quantities measured along a trajectory, such as the block's offset from the gripper or which pair of its faces the gripper closes on. The agent targets an \emph{undesirable behavior} $f$, which is either a failure mode, such as closing on the wrong pair of faces, or a behavior that degrades the policy without necessarily failing the task, such as jittery commands. We measure it with $m_f(\tau)$, a scalar computed from the task variables along $\tau$, where lower is better. With $S(\theta;\mathcal D)$ task success on placements $\mathcal D$, the agent seeks
-\begin{align}
- \min_{\Delta\theta\in\mathcal E}\quad & \mathbb E_{\mathcal D_T,\,\tau\sim\pi_{\theta+\Delta\theta}}\big[m_f(\tau)\big] \nonumber\\
- \text{s.t.}\quad & S(\theta+\Delta\theta;\mathcal D_T)>S(\theta;\mathcal D_T), \nonumber\\
- & S(\theta+\Delta\theta;\mathcal D_G)\geq S(\theta;\mathcal D_G)-\delta, \label{eq:obj}
-\end{align}
-where $\mathcal D_T$ holds the target behavior, $\mathcal D_G$ behavior to preserve, and $\mathcal E$ is the weight space of the policy. The tolerance $\delta$ is fixed before evaluation. Success rates are estimated from a finite number of noisy rollouts, so requiring $S(\theta+\Delta\theta;\mathcal D_G)$ never to decrease would reject useful edits because of sampling noise alone; $\delta$ allows a small drop on preserved behavior while still ruling out real regressions. Each term is measurable only through rollouts, so the agent does not optimize \eqref{eq:obj} directly: it builds edits from hypotheses about the model and uses the constraints as acceptance tests.
-
 \section{The Weights Edit Loop }
 \label{sec:agent}
 \begin{figure}[t]
@@ -116,8 +106,10 @@ where $\mathcal D_T$ holds the target behavior, $\mathcal D_G$ behavior to prese
 \end{figure}
 Agents form hypotheses about how the current weights produce behavior, edit the weights, run experiments, analyze the results, and repeat. Every agent used Claude Opus~5.5 running in T3 Code.
 
+\textbf{Objective and constraints.} The agent targets an undesirable behavior: either a failure mode, such as closing on the wrong pair of the block's faces, or a degradation that need not fail the task, such as jittery commands. It measures the behavior with a scalar computed from task variables along each trajectory, such as the block's offset from the gripper. An edit changes weights but not the architecture, and is accepted only if it reduces this measure, raises task success on the target placements, and lowers success on behavior to be preserved by no more than a tolerance fixed in advance; the tolerance absorbs the noise of success rates estimated from finite rollouts. Because each quantity is measurable only through rollouts, the agent does not optimize it directly: it builds edits from hypotheses about the model and uses these conditions as acceptance tests.
+
 \subsection{Agent Structure}
-\textbf{Roles and loops.} A human sets the task and its success criteria, supplies the held-out placements, and occasionally constrains the approach (e.g., ruling out open-loop gain changes); the human never selects designs or edits. A \emph{lead agent} works in rounds: it studies the remaining failures of the current best policy and launches \emph{sub-agents} in parallel with written briefs. In the inner loop, each \emph{builder} sub-agent forms a hypothesis, probes the model, writes a patch, and tests it on the inexpensive rungs (i)--(v) of the test ladder (Sec.~IV-B). In the middle loop, claimed improvements go to a fresh \emph{checker} agent that receives the patch, its evidence, and the builder's claim, and is instructed to refute it on placements the builder did not use; it returns confirmed, partial, or refuted. In the outer loop, the lead evaluates surviving candidates, runs each promotion candidate once on held-out placements, and \emph{promotes} the best: the mainline moves to that chain of patches, whose weights become the starting point of the next round. Fig.~\ref{fig:checker} follows one correction through these roles.
+\textbf{Roles and loops.} A human sets the task and its success criteria, supplies the held-out placements, and occasionally constrains the approach (e.g., ruling out open-loop gain changes); the human never selects designs or edits. A \emph{lead agent} works in rounds: it studies the remaining failures of the current best policy and launches \emph{sub-agents} in parallel with written briefs. In the inner loop, each \emph{builder} sub-agent forms a hypothesis, probes the model, writes a patch, and tests it on the inexpensive rungs (i)--(v) of the test ladder (Sec.~\ref{sec:skills}). In the middle loop, claimed improvements go to a fresh \emph{checker} agent that receives the patch, its evidence, and the builder's claim, and is instructed to refute it on placements the builder did not use; it returns confirmed, partial, or refuted. In the outer loop, the lead evaluates surviving candidates, runs each promotion candidate once on held-out placements, and \emph{promotes} the best: the mainline moves to that chain of patches, whose weights become the starting point of the next round. Fig.~\ref{fig:checker} follows one correction through these roles.
 
 \textbf{Git-style patches.} Each patch is a short program that names its parent and changes the parent's weights; its docstring must state the hypothesis, evidence, expected effect, and why nothing else should change. Patches form a tree that branches but can never merge; an idea needed on another branch is re-implemented there. The original weights are read-only, every variant is rebuilt from them by replaying its chain, and each patch declares the units it modifies so that conflicting chains are refused.
 
@@ -178,8 +170,60 @@ Replaying stored grasps, agents noticed that every success closed across the sam
 \label{sec:checker}
 \begin{figure*}[t]
 \centering
-\includegraphics[width=0.87\textwidth]{images/align_story_clean.png}
-\caption{How an independent check changed an edit. (1)~The lead notices that the grasp point lies 1.2\,cm off the wrist-roll axis. (2)~A builder rewrites 4 of 2048 last-layer units to compensate. (3)~A checker on an unseen placement finds a previously held block left on the table: the correction overshoots. (4)~The lead rescales the patch exactly. (5)~The resulting checkpoint against the previous promoted one (padding only) on 30 shadow-on held-out placements.}
+{\definecolor{acc}{RGB}{200,90,30}\definecolor{fix}{RGB}{40,90,150}\definecolor{gold}{RGB}{222,178,20}%
+\begin{tikzpicture}[x=1mm,y=1mm,>={Stealth[length=1.3mm]},
+ lab/.style={font=\fontsize{6.2}{7}\selectfont,inner sep=0.5pt},
+ ttl/.style={font=\fontsize{7.2}{8}\selectfont,anchor=south west,inner sep=0}]
+\def\W{29}\def\P{33}\def\H{25.2}
+\definecolor{cLead}{RGB}{47,58,76}\definecolor{cBuild}{RGB}{214,124,36}\definecolor{cCheck}{RGB}{190,58,48}\definecolor{cMain}{RGB}{40,120,74}
+\foreach \i/\role/\col/\t in {0/LEAD/cLead/{(a) Hypothesis},1/BUILDER/cBuild/{(b) Edit},2/CHECKER/cCheck/{(c) Unseen test},3/LEAD/cLead/{(d) Rescale},4/MAINLINE/cMain/{(e) Held-out check}}{
+  \fill[\col,rounded corners=1mm] (\i*\P,6.2) rectangle (\i*\P+\W,10.4);
+  \node[text=white,font=\fontsize{6.4}{7}\selectfont\sffamily\bfseries] at (\i*\P+\W/2,8.3) {\role};
+  \node[ttl] at (\i*\P,1) {\t};}
+\foreach \i in {0,...,3}{\draw[->,black!45] (\i*\P+\W+0.8,8.3)--(\i*\P+\P-0.8,8.3);}
+\foreach \i/\n in {0/{rolling the wrist swings\\the grasp point sideways},1/{edit offsets the arm by\\$1.2\sin\theta$\,cm per chunk},2/{block left on the table:\\the correction overshoots},3/{output scaled by 0.625;\\nothing refit},4/{each square is one held-out\\placement; filled = held}}
+  {\node[lab,anchor=north,align=center,text=black!70] at (\i*\P+\W/2,-\H-4.6) {\n};}
+% (a), (c): simulator crops
+\node[anchor=north west,inner sep=0] at (0,0) {\includegraphics[width=\W mm,trim=0.72 46.08 421.2 40.32,clip]{images/align_story_clean.png}};
+\node[anchor=north west,inner sep=0] at (2*\P,0) {\includegraphics[width=\W mm,trim=210.96 46.08 210.96 40.32,clip]{images/align_story_clean.png}};
+% (b): edited units
+\begin{scope}[shift={(\P,0)}]
+ \draw[black!40] (0,-6) rectangle (\W,-10);
+ \foreach \u in {793,862,1193,1311}{\fill[acc] ({\W*(\u/2048)-0.3},-6) rectangle ({\W*(\u/2048)+0.3},-10);}
+ \node[lab,anchor=south west,text=black!70] at (0,-5.6) {last-layer MLP, 2048 units};
+ \node[lab,anchor=north west,text=acc] at (0,-10.6) {4 units rewritten};
+ \draw[->,acc] (\W/2,-14.8)--(\W/2,-18.2);
+ \node[lab,anchor=north,align=center,text=black!70] at (\W/2,-18.8) {pan, shoulder, elbow,\\wrist-flex commands};
+\end{scope}
+% (d): correction vs needed
+\begin{scope}[shift={(3*\P,0)}]
+ \def\s{16}
+ \draw[black!60] (0,-\H+3)--(\W,-\H+3);
+ \foreach \t in {0,0.5,1,1.5}{\draw[black!60] (\t*\s,-\H+3)--(\t*\s,-\H+2.3); \node[lab,text=black!60] at (\t*\s,-\H+1.2) {\t};}
+ \node[lab,text=black!60] at (\W/2,-\H-2.4) {correction / full swing};
+ \draw[densely dashed] (0.89*\s,-2)--(0.89*\s,-\H+3);
+ \fill[black!35] (0,-6.5) rectangle (1.46*\s,-9.5); \node[lab,anchor=south west,fill=white] at (0,-6.3) {as built: 1.46};
+ \fill[fix] (0,-14) rectangle (0.91*\s,-17); \node[lab,anchor=south west,text=fix,fill=white] at (0,-13.8) {scaled: 0.91};
+ \node[lab,anchor=south west] at (0.89*\s+0.6,-2.6) {needed: 0.89};
+\end{scope}
+% (e): held-out placements, one square each (pattern as in the original figure)
+\begin{scope}[shift={(4*\P,0)}]
+ \def\q{2.45}
+ \node[lab,anchor=north west,text=black!65] at (0,-0.6) {previous best: 15/30};
+ \foreach \r/\row in {0/{0,0,0,0,0,1,1,0,0,1},1/{0,1,1,1,0,1,0,1,1,0},2/{0,1,0,0,1,1,1,0,1,1}}{
+   \foreach \v [count=\c from 0] in \row{
+     \ifnum\v=1 \fill[gold] (\c*\q+0.3,-4.6-\r*\q) rectangle ++(\q-0.6,-\q+0.6);\fi
+     \draw[black!35,line width=0.3pt] (\c*\q+0.3,-4.6-\r*\q) rectangle ++(\q-0.6,-\q+0.6);}}
+ \node[lab,anchor=north west,text=fix] at (0,-12.8) {with this fix: 19/30};
+ \foreach \r/\row in {0/{1,0,0,1,1,1,0,1,1,1},1/{0,1,1,0,0,0,1,1,1,0},2/{0,1,0,1,1,1,1,0,1,1}}{
+   \foreach \v [count=\c from 0] in \row{
+     \ifnum\v=1 \fill[gold] (\c*\q+0.3,-16.8-\r*\q) rectangle ++(\q-0.6,-\q+0.6);\fi
+     \draw[black!35,line width=0.3pt] (\c*\q+0.3,-16.8-\r*\q) rectangle ++(\q-0.6,-\q+0.6);}}
+\end{scope}
+\end{tikzpicture}}
+\caption{How an independent check changed an edit. (a)~The grasp point lies 1.2\,cm off the wrist-roll axis, so correcting the roll moves the hand sideways. (b)~A builder rewrites 4 of the 2048 last-layer units to offset the arm by that amount. (c)~On an unseen placement, a checker finds the block left on the table with the gripper 2.54\,cm off-center: the correction overshoots. (d)~The lead scales the patch's output by 0.625 without refitting, bringing the correction close to what is needed. (e)~Shadow-on held-out placements held before (padding only) and after promotion (one seed).}
+
+
 \label{fig:checker}
 \end{figure*}
 Choosing the right face pair more often did not raise success, because the grasp point lies 1.2\,cm off the roll axis: correcting the roll moves the hand sideways by $1.2\sin\theta$\,cm. A builder repurposed four last-layer units to offset the pan, shoulder, elbow, and wrist-flex commands by this amount at each new chunk. The checker confirmed the geometry but found on unseen placements that the correction overshot by about $1.5\times$: the policy keeps 58--86\% of any displacement when it replans, so per-chunk offsets accumulate. The lead rescaled the patch by a fixed factor (Fig.~\ref{fig:checker}).
@@ -229,11 +273,12 @@ We plan on extending the work in Stage 2 through the following:
 
 \textbf{Contact-rich and long-horizon tasks.} Block grasping is short and involves little contact. We will add contact-rich tasks, such as peg insertion, and long-horizon tasks, such as opening a drawer and placing an object inside. These test whether a patch stays local when a correction in one phase affects later phases, and they probe the limits identified in Q3.
 
-\textbf{Additional Research Questions to Answer}
+\textbf{Additional research questions.} For each question below, the answer may be ``no'' or, more likely, ``to an extent''; measuring that extent, and why editing stops working, is itself the contribution.
 \begin{itemize}
     \item Sim-to-Real: Can we take a policy trained in simulation and edit it to work on physical hardware? We will train a policy only in simulation, deploy it on a physical SO-101 or UR3e, and let the agent patch it from a small budget of real rollouts. We will compare it with fine-tuning on the same number of real demonstrations, using repeated, randomized trials and a fixed lift-and-hold criterion.
-    \item Can the agent take a policy trained for robot A adapt it to work for robot B? We plan to experiment with transferring a policy from an SO-101 to a UR3e.
-    \item Unlearning: Can the agent unlearn how to do a specific task without affecting other tasks?
+    \item Robot A to robot B: Can the agent adapt a policy trained for one robot to another? We will transfer policies from an SO-101 to a UR3e and to intermediate variants of the SO-101 whose link lengths, joint limits, and camera mounts differ by controlled amounts, and measure how the agent's success and editing effort scale as this gap grows.
+    \item Transfer across models: After the agent has repaired SmolVLA on a robot and task, does its experiment log and model map help it edit a different architecture, such as a $\pi_0$-family model \citep{black2024pi0}, on the same robot and task? We will compare the episodes and patches needed with and without the SmolVLA memory, and record which lessons transfer and which failure types are new.
+    \item Unlearning: Can the agent remove one skill from a multi-task policy without affecting the others? We will measure success on the removed task and on the retained tasks, and test whether the removed skill returns after brief fine-tuning.
 \end{itemize}
 
 \section{Conclusion}
