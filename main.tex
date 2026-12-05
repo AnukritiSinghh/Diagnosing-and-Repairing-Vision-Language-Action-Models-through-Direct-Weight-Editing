@@ -69,10 +69,11 @@ The study is exploratory: it establishes feasibility on one checkpoint and one t
 
 \section{Problem Formulation}
 \label{sec:problem}
-A policy $\pi_\theta$ maps an observation, an instruction, and sampling noise to an action chunk; executing chunks in closed loop yields a trajectory $\tau$. An edit $\Delta\theta$ changes weights but not the architecture. Failures are described by \emph{task variables}: physical quantities that determine whether the task succeeds, such as the block's offset from the gripper or which pair of its faces the gripper closes on. With $m_f(\tau)$ a measure of failure mode $f$ and $S(\theta;\mathcal D)$ task success on placements $\mathcal D$, the agent seeks
+A policy $\pi_\theta$ maps an observation, an instruction, and sampling noise to an action chunk; executing chunks in closed loop yields a trajectory $\tau$. An edit $\Delta\theta$ changes weights but not the architecture. Behavior is described by \emph{task variables}: physical quantities measured along a trajectory, such as the block's offset from the gripper or which pair of its faces the gripper closes on. The agent targets an \emph{undesirable behavior} $f$, which is either a failure mode, such as closing on the wrong pair of faces, or a behavior that degrades the policy without necessarily failing the task, such as jittery commands. We measure it with $m_f(\tau)$, a scalar computed from the task variables along $\tau$, where lower is better. With $S(\theta;\mathcal D)$ task success on placements $\mathcal D$, the agent seeks
 \begin{align}
- &\min_{\Delta\theta\in\mathcal E}\;\mathbb E_{\mathcal D_T}\big[m_f(\tau)\big]\;\;\text{s.t.}\;\; S(\theta+\Delta\theta;\mathcal D_T)>S(\theta;\mathcal D_T), \nonumber\\
- &\phantom{\min_{\Delta\theta\in\mathcal E}\;}S(\theta+\Delta\theta;\mathcal D_G)\geq S(\theta;\mathcal D_G)-\delta, \label{eq:obj}
+ \min_{\Delta\theta\in\mathcal E}\quad & \mathbb E_{\mathcal D_T,\,\tau\sim\pi_{\theta+\Delta\theta}}\big[m_f(\tau)\big] \nonumber\\
+ \text{s.t.}\quad & S(\theta+\Delta\theta;\mathcal D_T)>S(\theta;\mathcal D_T), \nonumber\\
+ & S(\theta+\Delta\theta;\mathcal D_G)\geq S(\theta;\mathcal D_G)-\delta, \label{eq:obj}
 \end{align}
 where $\mathcal D_T$ holds the target behavior, $\mathcal D_G$ behavior to preserve, and $\mathcal E$ is the weight space of the policy. The tolerance $\delta$ is fixed before evaluation. Success rates are estimated from a finite number of noisy rollouts, so requiring $S(\theta+\Delta\theta;\mathcal D_G)$ never to decrease would reject useful edits because of sampling noise alone; $\delta$ allows a small drop on preserved behavior while still ruling out real regressions. Each term is measurable only through rollouts, so the agent does not optimize \eqref{eq:obj} directly: it builds edits from hypotheses about the model and uses the constraints as acceptance tests.
 
