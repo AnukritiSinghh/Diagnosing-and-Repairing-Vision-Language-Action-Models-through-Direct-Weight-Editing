@@ -79,16 +79,16 @@ A policy $\pi_\theta$ maps an observation, an instruction, and sampling noise to
 \end{align}
 where $\mathcal D_T$ holds the target behavior, $\mathcal D_G$ behavior to preserve, and $\mathcal E$ is the weight space of the policy. The tolerance $\delta$ is fixed before evaluation. Success rates are estimated from a finite number of noisy rollouts, so requiring $S(\theta+\Delta\theta;\mathcal D_G)$ never to decrease would reject useful edits because of sampling noise alone; $\delta$ allows a small drop on preserved behavior while still ruling out real regressions. Each term is measurable only through rollouts, so the agent does not optimize \eqref{eq:obj} directly: it builds edits from hypotheses about the model and uses the constraints as acceptance tests.
 
-\section{The ReVLA Agent}
+\section{The Loop Structure}
 \label{sec:agent}
 \begin{figure}[t]
 \centering
 \includegraphics[width=0.95\columnwidth]{images/revla_pipeline.png}
-\caption{The agent's loop. It forms hypotheses about how the weights produce behavior, edits the weights, and tests the edit in closed-loop rollouts; an edit is promoted only if the objective improves. Successful and failed experiments are kept in a persistent memory that informs the next hypotheses. In practice, a lead agent runs this loop in rounds of parallel sub-agents whose claims are re-examined by checker agents (Sec.~\ref{sec:agent}-A).}
+\par\medskip
+\includegraphics[width=0.95\columnwidth]{images/align_story_agents.png}
+\caption{The top panel shows the weight-space editing loop. Agents diagnose failures in simulation, probe the policy to form hypotheses, and test targeted weight edits in closed-loop rollouts. They retain edits that improve performance on unseen scenes and record both successful and failed experiments in shared memory. The bottom panel traces one grasp-alignment patch. The lead proposes a hypothesis, a builder edits a small set of weights, and an independent checker finds overcorrection on an unseen placement. The lead then reduces the edit's gain, and the revised patch is promoted after improving held-out grasp success.}
 \label{fig:method}
 \end{figure}
-\anukriti{Fig.~\ref{fig:method} is the old overview figure. Kasra: if you want the lead/sub-agent/checker structure shown, add it to this figure at the same size.}
-
 The agent studies how the current weights produce behavior, edits them, runs an experiment, analyzes the result, and repeats. We use ``the agent'' for the whole system and name a role only when it matters. Every agent that diagnosed or edited the model was an instance of Claude Opus~5.5 running in Claude Code.
 
 \subsection{Agent structure}
@@ -176,7 +176,7 @@ For the remaining position errors, agents first replayed episodes with the true 
 The best simulated policy closed on air twice on a physical SO-101 arm, about 2\,cm above the block and 3.5--4\,cm to the side. Comparing the recorded runs with matched simulations (Fig.~\ref{fig:sim2real}), agents attributed the miss to joint calibration and camera appearance rather than to the learned behavior, and wrote three patches: exact joint-coordinate and gripper calibrations and a fitted connector map for real camera appearance. In trials run by the authors, the edited policy lifted an upright block in the trained zone in four of the five runs in which it closed, while the unedited policy missed both of its closes; all trials outside the zone or with other objects failed. \anukriti{Denis: please confirm the real-arm counts (4 lifts in 5 closes for the calibrated policy; 0 of 2 closes for the original) against the recordings.} This small, non-randomized sample suggests that calibration mismatch is repairable: the behavior was intact, but in the wrong coordinates.
 
 \subsection{Failure Cases}
-\kasra{Rewrite this. Just need to include 2 failure cases but have them better explain. Dont have it too long the current length is okay}
+\kasra{Rewrite this. Just need to include 2 failure cases but have them better explained. Dont have it too long the current length is okay}
 Failed attempts fell into five classes. (1)~\emph{Motions the policy cannot produce:} for blocks outside the trained workspace, the position was decodable but base rotation saturated at the demonstrated range, and no candidate lifted a block; cup-handle grasps did not hold up on held-out placements. (2)~\emph{Corrections cancelled by the closed loop,} as the policy reacted to later images. (3)~\emph{Correct mechanism, wrong bottleneck:} better roll exposed position errors (Fig.~\ref{fig:checker}). (4)~\emph{Over-predicting offline tests:} replays predicted rescues that did not occur. (5)~\emph{Selection gains that did not transfer} to held-out placements. Failed patches applied constant offsets or required behavior the policy never produced, as H1 predicts.
 
 \section{Planned Validation}
