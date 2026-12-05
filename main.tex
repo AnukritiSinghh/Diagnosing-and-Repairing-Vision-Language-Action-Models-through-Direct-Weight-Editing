@@ -43,7 +43,7 @@ This paper asks whether and to what extent weight-space programming can change t
 \draw[ar] (a)--(b); \draw[ar] (b)--(c);
 \node[anchor=north west,fill=diffbg,inner sep=1.2pt,text width=86mm] (code) at ([yshift=-1.2mm]t.south west)
  {{\color{diffplus}\cd{+ W[action\_in\_proj][:,6:32] = 0}}\hfill{\color{gray}e.g., stop reading 26 noise inputs}};
-\node[anchor=north,text=gray,s] at ([yshift=-0.8mm]code.south) {10 such edits $\cdot$ 0.5\% of weights $\cdot$ no retraining or new data};
+\node[anchor=north,text=gray,s] at ([yshift=-0.8mm]code.south) {10 pipeline edits $\cdot$  0.5\% weights changed $\cdot$ no backprop };
 \end{tikzpicture}}}\\[0.5mm]
 \includegraphics[width=\columnwidth,trim=0 0 0 346,clip]{images/teaser_p34.jpg}
 \caption{Top: a trained VLA policy closes 2.25\,cm off-center and pushes the block away. Middle: an LLM agent diagnoses such failures and repairs the policy by editing its weights directly. Bottom: on the same placement, the edited policy closes 0.97\,cm off-center and lifts the block.}
@@ -51,7 +51,7 @@ This paper asks whether and to what extent weight-space programming can change t
 \label{fig:teaser}
 \end{figure}
 
-To study this, we built a custom environment in which the agents' ability to edit the weights of a VLA without gradients is isolated . Weight change ``patches" are kept ``git style"\footnote{Although without the ability to merge two branches together. Merging or blending individual weights/groups doesn't make sense.}: each builds on a parent and can be extended with new changes. Within this setup, sub-agents can develop several branches in parallel, independent checker agents re-examine every claimed improvement, and patches that pass review are promoted to the mainline (Fig.~\ref{fig:method}). The agents keep a persistent memory of every hypothesis and of what they have learned about the model. The edited policy does not edit the architecture, only the cost, and every patch can be inspected and reverted (Fig.~\ref{fig:teaser}).
+To study this, we built a custom environment in which the agents' ability to edit the weights of a VLA without gradients is isolated . Weight change ``patches" are kept ``git style"\footnote{Although without the ability to merge two branches together. Merging or blending individual weights/groups doesn't make sense.}: each builds on a parent and can be extended with new changes. Within this setup, sub-agents can develop several branches in parallel, independent checker agents re-examine every claimed improvement, and patches that pass review are promoted to the mainline (Fig.~\ref{fig:method}). The framework also lets agents keep a persistent record of every hypothesis they propose and what they learn about the model’s structure. Each patch edits only the policy’s weights, preserves its architecture, and can be inspected and reverted (Fig.~\ref{fig:teaser}).
 
 We report what the agent did with a SmolVLA policy fine-tuned for block grasping, organized around four questions:
 \begin{itemize}
