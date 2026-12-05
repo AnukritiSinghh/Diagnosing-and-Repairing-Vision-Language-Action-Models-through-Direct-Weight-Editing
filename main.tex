@@ -26,9 +26,9 @@ Autoresearch agents built on large language models (LLMs) improve software by pr
 \IEEEpeerreviewmaketitle
 
 \section{Introduction}
-Recent ``autoresearch'' systems show that LLM agents can automate iterative experimentation \cite{villaescusanavarro2026denario,lu2024aiscientist,yamada2025aiscientistv2}. The artifact is usually code: the agent forms a hypothesis, implements it in an isolated copy of the code, runs an experiment, and keeps the change only if it improves a target metric. Separate copies, such as \texttt{git} worktrees, let it test several hypotheses in parallel, and successful changes are merged into a mainline version that seeds the next round. Recent work suggests that the artifact need not be code: LLMs can also read and write the weights of a neural network~\cite{takehi2026weightspace}. This is referred to as \emph{weight-space programming}.
+Recent ``autoresearch'' systems show that LLM agents can automate iterative experimentation \cite{villaescusanavarro2026denario,lu2024aiscientist,yamada2025aiscientistv2}. The artifact is usually code: an agent forms a hypothesis, implements it in a program, runs the experiment, and keeps the changes only if they improve a target metric. Separate copies, such as \texttt{git} worktrees, let it test several hypotheses in parallel, where successful changes can be merged into a mainline version that seeds the next round. Recent work suggests that the artifact need not be code: LLMs can also reason about, read and write the weights of a neural network~\cite{takehi2026weightspace}. This is referred to as \emph{weight-space programming}.
 
-This paper asks whether, and to what extent, weight-space programming works for VLA models \citep{shukor2025smolvla,kim2024openvla,black2024pi0}. VLAs are a demanding test case. A change to code can be read and reasoned about directly; a change to a weight cannot. Its effect is visible only through the action chunks the policy generates and the trajectory the robot then executes, where new observations can amplify, cancel, or redirect the change. An agent must therefore use observations to infer what is happening inside the model and attribute changes in behavior to changes in weights.
+This paper asks whether and to what extent weight-space programming can change the behavior and improve the performance of larger robotic policies, such as VLA models\citep{shukor2025smolvla,kim2024openvla,black2024pi0}. For these policies, the effects of weight edits are visible only through the action chunks the policy generates and the trajectory the robot then executes. An agent must therefore use observations to infer what is happening inside the model and attribute changes in behavior to changes in weights. Given the model’s size and the complexity of its task, the effectiveness of directly editing individual weights or groups of weights remains an open question.
 
 \begin{figure}[t]
 \centering
@@ -46,12 +46,12 @@ This paper asks whether, and to what extent, weight-space programming works for 
 \node[anchor=north,text=gray,s] at ([yshift=-0.8mm]code.south) {10 such edits $\cdot$ 0.5\% of weights $\cdot$ no retraining or new data};
 \end{tikzpicture}}}\\[0.5mm]
 \includegraphics[width=\columnwidth,trim=0 0 0 346,clip]{images/teaser_p34.jpg}
-\caption{ReVLA in one example. Top: a trained VLA policy closes 2.25\,cm off-center and pushes the block away. Middle: an LLM agent diagnoses such failures and repairs the policy by editing its weights directly. Bottom: on the same placement, the edited policy closes 0.97\,cm off-center and lifts the block.}
+\caption{Top: a trained VLA policy closes 2.25\,cm off-center and pushes the block away. Middle: an LLM agent diagnoses such failures and repairs the policy by editing its weights directly. Bottom: on the same placement, the edited policy closes 0.97\,cm off-center and lifts the block.}
 
 \label{fig:teaser}
 \end{figure}
 
-To study this, we built ReVLA, an environment in which an LLM agent edits a trained VLA without gradients or new data. Patches are kept worktree-style: each builds on a parent, sub-agents develop several branches in parallel, independent checker agents re-examine every claimed improvement, and a patch that passes is promoted to the mainline (Fig.~\ref{fig:method}). The agents keep a persistent memory of every hypothesis and of what they have learned about the model. The edited policy keeps its architecture and inference cost, and every patch can be inspected and reverted (Fig.~\ref{fig:teaser}).
+To study this, we built a custom environment in which the agents' ability to edit the weights of a VLA without gradients is isolated . Weight change ``patches" are kept ``git style"\footnote{Although without the ability to merge two branches together. Merging or blending individual weights/groups doesn't make sense.}: each builds on a parent and can be extended with new changes. Within this setup, sub-agents can develop several branches in parallel, independent checker agents re-examine every claimed improvement, and patches that pass review are promoted to the mainline (Fig.~\ref{fig:method}). The agents keep a persistent memory of every hypothesis and of what they have learned about the model. The edited policy does not edit the architecture, only the cost, and every patch can be inspected and reverted (Fig.~\ref{fig:teaser}).
 
 We report what the agent did with a SmolVLA policy fine-tuned for block grasping, organized around four questions:
 \begin{itemize}
@@ -118,7 +118,7 @@ SmolVLA encodes camera images with a SigLIP vision encoder, passes the image tok
 \caption{Commands for one simulated placement before (gray) and after (blue) the padding patch. Top: the six commanded channels; the original wrist roll oscillates within each 50-step chunk (vertical lines). Bottom: per-step second difference, averaged over channels.\kasra{What is command (normalized units). Bottom figure can be replaced with a bar graph of the averages}}
 \label{fig:jitter}
 \end{figure}
-Scanning the weight statistics of every input projection, the lead found that the action input projection treats 6 of its 32 input channels differently from the rest, the channels the brief had also pointed to. \anukriti{OK to state this hint openly?} It read the training code and confirmed that only six channels are supervised: the other 26 start as noise, evolve under an unsupervised velocity, and are read back at every flow step. Its patch zeroes the weights that read them, \texttt{W["action\_in\_proj"][:,6:32]=0}, and changes nothing else. On stored observations with fixed noise, the patch smoothed every chunk; in closed loop, the wrist oscillation disappeared (Fig.~\ref{fig:jitter}) and held-out success roughly doubled (Table~\ref{tab:results}).
+Scanning the weight statistics of every input projection, the lead found that the action input projection treats 6 of its 32 input channels differently from the rest. It read the training code and confirmed that only six channels are supervised: the other 26 start as noise, evolve under an unsupervised velocity, and are read back at every flow step. Its patch zeroes the weights that read them, \texttt{W["action\_in\_proj"][:,6:32]=0}, and changes nothing else. On stored observations with fixed noise, the patch smoothed every chunk; in closed loop, the wrist oscillation disappeared (Fig.~\ref{fig:jitter}) and held-out success roughly doubled (Table~\ref{tab:results}).
 
 \subsection{The block is a box}
 \label{sec:facepair}
@@ -161,9 +161,9 @@ Final &20/20&19/20&36/40&25/30&24/30&0.21\\
 \bottomrule
 \end{tabular}
 \end{table}
-For the remaining position errors, agents first replayed episodes with the true error fed back, bounding the gain and the readout precision needed. This stopped one design before it was built: even an idealized write into the vision encoder could not reach that precision. The promoted design reads the block offset from wrist-camera features that the agents found to be robust to shadows. A last round derived a ``centering close'' from the gripper geometry to stop the jaw from pushing the block. Held-out success rose from 15/60 to 49/60 (Table~\ref{tab:results}); almost all of the jitter reduction came from the first, structural patch. The last three checkpoints all reach 49/60; their refinements reduced block pushing rather than failures.
+For the remaining position errors, agents first replayed episodes with the true error fed back, bounding the gain and the readout precision needed. This stopped one design before it was built: even an idealized write into the vision encoder could not reach that precision. The promoted design reads the block offset from wrist-camera features that the LLM found to be robust to shadows. A last round derived a ``centering close'' from the gripper geometry to stop the jaw from pushing the block. Held-out success rose from 15/60 to 49/60 (Table~\ref{tab:results}); almost all of the jitter reduction came from the first, structural patch. The last three checkpoints all reach 49/60; their refinements reduced block pushing rather than failures.
 
-\subsection{Exploratory transfer to a physical arm}
+\subsection{Real-to-Sim Transfer}
 \begin{figure}[t]
 \centering
 \includegraphics[width=0.9\columnwidth]{images/sim2real.jpg}
@@ -172,10 +172,13 @@ For the remaining position errors, agents first replayed episodes with the true 
 \end{figure}
 The best simulated policy closed on air twice on a physical SO-101 arm, about 2\,cm above the block and 3.5--4\,cm to the side. Comparing the recorded runs with matched simulations (Fig.~\ref{fig:sim2real}), agents attributed the miss to joint calibration and camera appearance rather than to the learned behavior, and wrote three patches: exact joint-coordinate and gripper calibrations and a fitted connector map for real camera appearance. In trials run by the authors, the edited policy lifted an upright block in the trained zone in four of the five runs in which it closed, while the unedited policy missed both of its closes; all trials outside the zone or with other objects failed. \anukriti{Denis: please confirm the real-arm counts (4 lifts in 5 closes for the calibrated policy; 0 of 2 closes for the original) against the recordings.} This small, non-randomized sample suggests that calibration mismatch is repairable: the behavior was intact, but in the wrong coordinates.
 
-\subsection{Where the agent failed}
+\subsection{Failure Cases}
+\kasra{Rewrite this. Just need to include 2 failure cases but have them better explain. Dont have it too long the current length is okay}
 Failed attempts fell into five classes. (1)~\emph{Motions the policy cannot produce:} for blocks outside the trained workspace, the position was decodable but base rotation saturated at the demonstrated range, and no candidate lifted a block; cup-handle grasps did not hold up on held-out placements. (2)~\emph{Corrections cancelled by the closed loop,} as the policy reacted to later images. (3)~\emph{Correct mechanism, wrong bottleneck:} better roll exposed position errors (Fig.~\ref{fig:checker}). (4)~\emph{Over-predicting offline tests:} replays predicted rescues that did not occur. (5)~\emph{Selection gains that did not transfer} to held-out placements. Failed patches applied constant offsets or required behavior the policy never produced, as H1 predicts.
 
 \section{Planned Validation}
+\kasra{Obvious thing we should mention as the first comparison experiment in proposed. Comparing with gradient based fine tuning and other methods to posttrain VLA
+}
 \label{sec:plan}
 All experiments reuse the existing harness. Final evaluation will use frozen selection rules and a lockbox of placements, objects, and seeds that neither agents nor authors inspect during development.
 
