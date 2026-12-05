@@ -56,7 +56,7 @@ To study this, we built a custom environment in which the agents' ability to edi
 We use a SmolVLA policy fine-tuned for block grasping to investigate four questions about the agent’s weight-space edits.
 \begin{itemize}
 \item \textbf{Q1: Does weight-space programming work for VLAs?} The agent repaired three grasping failures (held-out success 15/60 $\rightarrow$ 49/60) and, in a small exploratory hardware trial, a calibration gap.
-\item \textbf{Q2: How does the agent attribute cause and effect?} With structure reading, probes, interventions, physics replays, and cheap rollouts.
+\item \textbf{Q2: How does the agent attribute cause and effect?} It starts with offline checks (inspecting weights, probing and intervening on internal features, replaying stored episodes), then tests promising edits in short closed-loop rollouts before full evaluation (Sec.~\ref{sec:skills}).
 \item \textbf{Q3: What can it not do?} It could not make the policy reach outside its workspace or grasp a cup by its handle, behaviors the demonstrations never contained. Edits seem to repair skills the policy partly has, not add new ones.
 \end{itemize}
 
