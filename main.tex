@@ -26,29 +26,52 @@ Autoresearch agents built on large language models (LLMs) improve software by pr
 \IEEEpeerreviewmaketitle
 
 \section{Introduction}
-Recent ``autoresearch'' systems show that LLM agents can automate iterative experimentation \cite{lu2024aiscientist,villaescusanavarro2026denario,karpathy2026autoresearch,novikov2025alphaevolve}. The artifact is usually code: an agent forms a hypothesis, implements it in a program, runs the experiment, and keeps the changes only if they improve a target metric. Separate copies, such as \texttt{git} worktrees, let it test several hypotheses in parallel, where successful changes can be merged into a mainline version that seeds the next round. Recent work suggests that the artifact need not be code: LLMs can also reason about, read and write the weights of a neural network~\cite{takehi2026weightspace}. This is referred to as \emph{weight-space programming}.
+Recent work on ``autoresearch'' shows that agents based on frontier Large Language Models (LLMs) can propose experiments, run them, and use the results to decide what to experiment next~\cite{lu2024aiscientist,villaescusanavarro2026denario,karpathy2026autoresearch,novikov2025alphaevolve}. The artifact that is typically evolved through autoresearch is usually code: an agent forms a hypothesis, implements it in a program, runs the experiment, and keeps the changes in the code only if they improve a target metric. Separate copies, using for example \texttt{git} worktrees, let it test several hypotheses in parallel, where successful changes can be merged into a mainline version that seeds the next round. Recent work suggests that the artifact need not be code: LLMs can also reason about, read and write the weights of a neural network~\cite{takehi2026weightspace}. This is referred to as \emph{weight-space programming}. The initial weight-space programming results are promising, showing that 
 
-This paper asks whether and to what extent weight-space programming can change the behavior and improve the performance of larger robotic policies, such as VLA models~\citep{brohan2023rt2,kim2024openvla,black2024pi0,shukor2025smolvla}. For these policies, the effects of weight edits are visible only through the action chunks the policy generates and the trajectory the robot then executes. An agent must therefore use observations to infer what is happening inside the model and attribute changes in behavior to changes in weights. Given the model’s size and the complexity of its task, the effectiveness of directly editing individual weights or groups of weights remains an open question.
+In this paper weight-space programming can change the behavior and improve the performance of larger robotic policies, such as VLA models~\citep{brohan2023rt2,kim2024openvla,black2024pi0,shukor2025smolvla}. For these policies, the effects of weight edits are visible only through the action chunks the policy generates and the trajectory the robot then executes. An agent must therefore use observations to infer what is happening inside the model and attribute changes in behavior to changes in weights. Given the model’s size and the complexity of its task, the effectiveness of directly editing individual weights or groups of weights remains an open question.
 
 \begin{figure}[t]
-\centering
-\includegraphics[width=\columnwidth,trim=0 298 0 0,clip]{images/teaser_p34.jpg}\\[0.5mm]
-{\definecolor{diffbg}{RGB}{232,245,234}\definecolor{diffplus}{RGB}{30,130,60}%
-\resizebox{\columnwidth}{!}{\begin{tikzpicture}[font=\fontsize{6}{7}\selectfont,>={Latex[length=1.2mm]},node distance=3.4mm,
- s/.style={inner sep=0.6pt}, ar/.style={->,gray!80,shorten >=0.7mm,shorten <=0.7mm}]
-\node[s] (t) {\textbf{LLM agent:}};
-\node[s,right=1.2mm of t] (a) {studies failures};
-\node[s,right=of a] (b) {finds the cause inside the VLA};
-\node[s,right=of b] (c) {edits its weights};
-\draw[ar] (a)--(b); \draw[ar] (b)--(c);
-\node[anchor=north west,fill=diffbg,inner sep=1.2pt,text width=86mm] (code) at ([yshift=-1.2mm]t.south west)
- {{\color{diffplus}\cd{+ W[action\_in\_proj][:,6:32] = 0}}\hfill{\color{gray}e.g., stop reading 26 noise inputs}};
-\node[anchor=north,text=gray,s] at ([yshift=-0.8mm]code.south) {10 pipeline edits $\cdot$  0.5\% weights changed $\cdot$ no backprop };
-\end{tikzpicture}}}\\[0.5mm]
-\includegraphics[width=\columnwidth,trim=0 0 0 346,clip]{images/teaser_p34.jpg}
-\caption{Top: a trained VLA policy closes 2.25\,cm off-center and pushes the block away. Middle: an LLM agent diagnoses such failures and repairs the policy by editing its weights directly. Bottom: on the same placement, the edited policy closes 0.97\,cm off-center and lifts the block.}
-
-\label{fig:teaser}
+  \centering
+  \includegraphics[width=\columnwidth,trim=0 298 0 0,clip]{images/teaser_p34.jpg}\par
+  \vspace{2pt}
+  \begingroup
+    \definecolor{teaserink}{HTML}{254D5A}
+    \definecolor{teasergreen}{HTML}{246345}
+    \setlength{\fboxrule}{0.55pt}
+    \setlength{\fboxsep}{4pt}
+    % The image panels span pixels [84,2137) of the 2145-pixel strip.
+    \noindent\makebox[\columnwidth][l]{%
+      \makebox[.03357\columnwidth][c]{%
+        \rotatebox[origin=c]{90}{\color{teaserink}\sffamily\bfseries
+          \fontsize{4.1}{5}\selectfont Agent}}%
+      \hspace{.00559\columnwidth}%
+      \fcolorbox{teaserink!70}{white}{%
+        \begin{minipage}{\dimexpr.95711\columnwidth-2\fboxsep-2\fboxrule\relax}
+          \sffamily\fontsize{8}{10}\selectfont
+          \noindent Diagnose failure\hfill$\rightarrow$\hfill
+          Trace cause\hfill$\rightarrow$\hfill Edit weights\par
+          \vspace{3pt}
+          {\setlength{\fboxsep}{3pt}%
+           \noindent\colorbox{teasergreen!8}{%
+             \begin{minipage}{\dimexpr\linewidth-2\fboxsep\relax}
+               \raggedright\fontsize{7.5}{9}\selectfont
+               \textcolor{teasergreen}{\bfseries Example patch}\enspace
+               Ignore 26 padded action channels\par
+               \vspace{1pt}
+               \textcolor{teasergreen}{\ttfamily
+                 \detokenize{W["action_in_proj"][:, 6:32] = 0}}
+             \end{minipage}}\par}
+          \vspace{3pt}
+          {\centering\fontsize{7.5}{9}\selectfont
+           Ten edits changed 0.5\% of the weights without backpropagation.\par}
+        \end{minipage}}}\par
+  \endgroup
+  \vspace{2pt}
+  \includegraphics[width=\columnwidth,trim=0 0 0 346,clip]{images/teaser_p34.jpg}
+  \caption{The original policy closes 2.25\,cm off-center and pushes the block away (top).
+    On the same placement, the final policy closes 0.97\,cm off-center and lifts the block (bottom).
+    The center panel shows one of the ten edits between the two policies.}
+  \label{fig:teaser}
 \end{figure}
 
 To study this, we built a custom environment in which the agents' ability to edit the weights of a VLA without gradients is isolated. Weight change ``patches" are kept ``git style"\footnote{Although without the ability to merge two branches together as merging weights is not defined.}: each builds on a parent and can be extended with new changes. Within this setup, sub-agents can develop several branches in parallel, independent checker agents re-examine every claimed improvement, and patches that pass review are promoted to the mainline (Fig.~\ref{fig:method}). The framework also lets agents keep a persistent record of every hypothesis they propose and what they learn about the model’s structure. Each patch edits only the policy’s weights, preserves its architecture, and can be inspected and reverted (Fig.~\ref{fig:teaser}).
