@@ -26,9 +26,9 @@ Autoresearch agents built on large language models (LLMs) improve software by pr
 \IEEEpeerreviewmaketitle
 
 \section{Introduction}
-Recent work on ``autoresearch'' shows that agents based on frontier Large Language Models (LLMs) can propose experiments, run them, and use the results to decide what to experiment next~\cite{lu2024aiscientist,villaescusanavarro2026denario,karpathy2026autoresearch,novikov2025alphaevolve}. The artifact that is typically evolved through autoresearch is usually code: an agent forms a hypothesis, implements it in a program, runs the experiment, and keeps the changes in the code only if they improve a target metric. Separate copies, using for example \texttt{git} worktrees, let it test several hypotheses in parallel, where successful changes can be merged into a mainline version that seeds the next round. Recent work suggests that the artifact need not be code: LLMs can also reason about, read and write the weights of a neural network~\cite{takehi2026weightspace}. This is referred to as \emph{weight-space programming}. The initial weight-space programming results are promising, showing that 
+Recent work on ``autoresearch'' shows that agents based on frontier Large Language Models (LLMs) can propose experiments, run them, and use the results to decide what to experiment next~\cite{lu2024aiscientist,villaescusanavarro2026denario,karpathy2026autoresearch,novikov2025alphaevolve}. The artifact that is typically evolved through autoresearch is usually code: an agent forms a hypothesis, implements it in a program, runs the experiment, and keeps the changes in the code only if they improve a target metric. Separate copies, using for example \texttt{git} worktrees, let it test several hypotheses in parallel, where successful changes can be merged into a mainline version that seeds the next round. Recent work suggests that the artifact need not be code: agents can also reason about, read and write the weights of a neural network~\cite{takehi2026weightspace}. This is referred to as \emph{weight-space programming}. The initial weight-space programming results are promising, showing that an LLM can change a trained policy’s behavior by editing its weights directly. We ask whether an agent can improve a vision-language-action policy~\cite{brohan2023rt2,kim2024openvla,black2024pi0,shukor2025smolvla} over successive rounds of editing, using the robot’s behavior to guide each new edit. 
 
-In this paper weight-space programming can change the behavior and improve the performance of larger robotic policies, such as VLA models~\citep{brohan2023rt2,kim2024openvla,black2024pi0,shukor2025smolvla}. For these policies, the effects of weight edits are visible only through the action chunks the policy generates and the trajectory the robot then executes. An agent must therefore use observations to infer what is happening inside the model and attribute changes in behavior to changes in weights. Given the model’s size and the complexity of its task, the effectiveness of directly editing individual weights or groups of weights remains an open question.
+Unlike language models, for VLA robot policies, the effects of weight edits are visible only through the action chunks the policy generates and the resulting robot trajectory. An agent must therefore use observations to infer what is happening inside the model and attribute changes in behavior to changes in weights. Given the model’s size and the complexity of its task, the effectiveness of directly editing individual weights or groups of weights remains an open question and drives our curiousity in this paper.
 
 \begin{figure}[t]
   \centering
@@ -76,11 +76,11 @@ In this paper weight-space programming can change the behavior and improve the p
 
 To study this, we built a custom environment in which the agents' ability to edit the weights of a VLA without gradients is isolated. Weight change ``patches" are kept ``git style"\footnote{Although without the ability to merge two branches together as merging weights is not defined.}: each builds on a parent and can be extended with new changes. Within this setup, sub-agents can develop several branches in parallel, independent checker agents re-examine every claimed improvement, and patches that pass review are promoted to the mainline (Fig.~\ref{fig:method}). The framework also lets agents keep a persistent record of every hypothesis they propose and what they learn about the model’s structure. Each patch edits only the policy’s weights, preserves its architecture, and can be inspected and reverted (Fig.~\ref{fig:teaser}).
 
-We use a SmolVLA policy fine-tuned for block grasping to investigate four questions about the agent’s weight-space edits.
+Our goal in this paper is to understand what can frontier model based agents achieve with weight space programming for VLA models. Our preliminary work uses a SmolVLA policy for a block grasping task to investigate four questions about the agent’s weight-space edits.
 \begin{itemize}
-\item \textbf{Q1: Does weight-space programming work for VLAs?} The agent repaired three grasping failures (held-out success 15/60 $\rightarrow$ 49/60) and, in a small exploratory hardware trial, a calibration gap.
-\item \textbf{Q2: How does the agent attribute cause and effect?} It starts with offline checks (inspecting weights, probing and intervening on internal features, replaying stored episodes), then tests promising edits in short closed-loop rollouts before full evaluation (Sec.~\ref{sec:skills}).
-\item \textbf{Q3: What can it not do?} It could not make the policy reach outside its workspace or grasp a cup by its handle, behaviors the demonstrations never contained. Edits seem to repair skills the policy partly has, not add new ones.
+\item \textbf{Q1: Does weight-space programming work for VLAs?} Our preliminary results show that the agent repaired three grasping failures (held-out success 15/60 $\rightarrow$ 49/60) and, in a small exploratory hardware trial, closed a sim-to-real calibration gap. This is encouraging and motivates several additional experiments to investigate how effective weight-space programming can be for VLAs in Stage 2. 
+\item \textbf{Q2: How does the agent attribute cause and effect?} Our preliminary study finds that the agent starts with offline checks (inspecting weights, probing and intervening on internal features, replaying stored episodes), then tests promising edits in short closed-loop rollouts before full evaluation (Sec.~\ref{sec:skills}). We propose ????? to better understand ???? in Stage 2. 
+\item \textbf{Q3: What can it not do?} We recognize that improving a VLA model with no gradient-based updates has its limits. What are those limits? In our preliminary experiments, we find that the agent could not make the policy reach outside its workspace or do behaviors that were never in its demonstrations (e.g., grasp a cup by its handle). Edits seem to repair skills the policy partly has, not add new ones. We will do ????? in Stage 2 for ????
 \end{itemize}
 
 The study is exploratory: it establishes feasibility on one checkpoint and one task family, and motivates further experiments in Section~\ref{sec:plan}.
@@ -156,7 +156,7 @@ $\frac{1}{6(T-2)}\sum_{t,j}\left|a_{t+1,j} - 2a_{t,j} + a_{t-1,j}\right|$, over 
 \end{figure}
 Scanning the weight statistics of every input projection, the lead found that the action input projection treats 6 of its 32 input channels differently from the rest. It read the training code and confirmed that only six channels are supervised: the other 26 start as noise, evolve under an unsupervised velocity, and are read back at every flow step. Its first patch, therefore, zeroed the weights that read them (\texttt{W["action\_in\_proj"][:,6:32]=0}). On stored observations with fixed noise, the patch smoothed every chunk; in closed loop, the wrist oscillation disappeared (Fig.~\ref{fig:jitter}) and held-out success roughly doubled (Table~\ref{tab:results}).
 
-\subsection{Orientation: present but unused}
+\subsection{Figuring out the Orientation}
 \label{sec:facepair}
 \begin{figure}[t]
 \centering
@@ -167,7 +167,7 @@ Scanning the weight statistics of every input projection, the lead found that th
 Replaying stored grasps, agents noticed that every success closed across the same pair of faces; the simulator showed that the ``cube'' is a 3.49\,$\times$\,2.86\,cm box whose long side never holds. Linear probes decoded the face pair from intermediate SigLIP layers with 99\% cross-validated accuracy, yet rotating the box by $\pm90^\circ$ moved the first-chunk wrist roll by only a seventh of what was needed: the information was present but barely used. A rank-one rewrite at the vision-language connector fixed two failures but shifted the hand sideways and broke a successful grasp. The retained patch routes a box-side signal from cross-attention heads into a gated wrist-roll correction in four action-expert units; a follow-up patch cut wrong-face first chunks from 18 to 6 of 160 fresh placements (Fig.~\ref{fig:facepair}).
 
 
-\subsection{Position: a checker catches an overshoot}
+\subsection{Catching Position Overshoots}
 \label{sec:checker}
 \begin{figure*}[t]
 \centering
@@ -202,14 +202,7 @@ Final &20/20&19/20&36/40&25/30&24/30&0.21\\
 For the remaining off-center closes, replays with the true block offset fed back bounded the possible gain and the precision a readout would need. This ruled out a write into the vision encoder before it was built; the promoted patch instead reads the offset from the vision encoder's features of the wrist-camera image, choosing features whose readout changes little when shadows are turned off. A final ``centering close'' derived from the gripper geometry stops the jaw from pushing the block. Held-out success rose from 15/60 to 49/60, and almost all of the jitter reduction came from the padding patch (Table~\ref{tab:results}); the last three checkpoints all reach 49/60.
 
 
-\subsection{Real-to-Sim Transfer}
-\begin{figure}[t]
-\centering
-\includegraphics[width=0.9\columnwidth]{images/sim2real.jpg}
-\caption{Diagnosing a physical miss. (a)~A simulated grasp; (b)--(d) the training scene, a simulation matched to the real setup, and the physical arm at the same recorded joint readings. Rows: front camera, enlarged gripper, wrist camera.}
-\label{fig:sim2real}
-\end{figure}
-The best simulated policy closed on air twice on a physical SO-101 arm, about 2\,cm above the block and 3.5--4\,cm to the side. Comparing the recorded runs with matched simulations (Fig.~\ref{fig:sim2real}), agents attributed the miss to joint calibration and camera appearance rather than to the learned behavior, and wrote three patches: exact joint-coordinate and gripper calibrations and a fitted connector map for real camera appearance. In trials run by the authors, the edited policy lifted an upright block in the trained zone in four of the five runs in which it closed, while the unedited policy missed both of its closes; all trials outside the zone or with other objects failed. \anukriti{Denis: please confirm the real-arm counts (4 lifts in 5 closes for the calibrated policy; 0 of 2 closes for the original) against the recordings.} This small, non-randomized sample suggests that calibration mismatch is repairable: the behavior was intact, but in the wrong coordinates.
+
 
 \subsection{Failure Cases}
 \kasra{Rewrite this. Just need to include 2 failure cases but have them better explained. Dont have it too long the current length is okay}
